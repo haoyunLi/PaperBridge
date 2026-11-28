@@ -26,7 +26,8 @@ async function run() {
   fs.mkdirSync(path.dirname(reportFile), { recursive: true });
   const checkpoint = stage => { report.stage = stage; fs.writeFileSync(reportFile, JSON.stringify(report, null, 2)); console.log(stage); };
   const launch = () => electron.launch({ executablePath, args: [], timeout: 30000 });
-  let app = await launch();
+  const app = await launch();
+  const reader = app.process();
   try {
     let page = await app.firstWindow();
     page.setDefaultTimeout(20000);
@@ -181,7 +182,6 @@ async function run() {
       }
     }
   } finally {
-    const reader = app.process();
     if (reader.exitCode === null && reader.signalCode === null) {
       if (onClose || portable) {
         // The reader can still own ShellExecute while SmartScreen waits. Its
