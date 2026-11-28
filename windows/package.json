@@ -1,6 +1,6 @@
 {
   "name": "paperbridge-windows",
-  "version": "0.2.152",
+  "version": "0.2.153",
   "private": true,
   "description": "Local academic paper reader for Windows",
   "main": "electron/main.cjs",
@@ -75,6 +75,7 @@
     "test:legacy-output-language-e2e": "node tests/legacy-output-language-e2e.cjs",
     "test:reopen-mineru": "node tests/reopen-mineru.cjs",
     "test:live": "node tests/live-local.cjs",
+    "test:live-selection-terms": "node tests/live-selection-terms.cjs",
     "test:live-connected": "node tests/live-connected.cjs",
     "test:live-structured": "node tests/live-structured-translation.cjs",
     "test:live-summary": "node tests/live-summary.cjs",

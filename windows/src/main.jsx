@@ -20,7 +20,7 @@ import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnc
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
 import { blockMarkdown, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
-import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, spansCompleteSentences, selectionTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, explainPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
+import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, sentenceForSelectedWord, spansCompleteSentences, selectionTranslationPrompt, wordTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, explainPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
 import { libraryLabel, referenceBlockIds, sectionRanges, overviewSectionIds, translationRangeIds, qualityIssues, summaryNeedsTextRefresh, markdownSummaryTextVersion, legacySummaryTextNotice, staleSummaryNotice, summarySourceBlocks, summarySourceBatches, validatedSummaryQuote, summaryQuoteMatch, parseSummaryClaims, summarySourceCandidates, claimsMarkdown, revalidateSummaryClaims, remapSummaryEvidence, reflowBlock, mergeBlocks, editedParagraphs } from './paper.mjs';
 import { analysisSourceText, anchorText, locateMineruPages, mineruPageMapVersion, protectStructuredMarkdown, pythonImportBeforeListing, readableMineruBlocks, restoreStructuredTranslations, usesSharedMarkdown, withSharedMarkdownTranslation } from './academicMarkdown.mjs';
 import { PARSER_SETTING_KEYS, TASK_SETTING_KEYS, snapshotPaperSettings, restorePaperSettings } from './paperSettings.mjs';
@@ -303,7 +303,16 @@ function pdfSelectionContent(root, range, text, offset, pageText) {
   const start = Math.max(0, offset - 300);
   const end = Math.min(pageText.length, offset + text.length + 300);
   const context = textRangeAt(root, start, end - start);
-  return { text, offset, pageText, quote: quote !== text ? quote : undefined, context: context ? readablePdfRange(context) : quote };
+  const excerpt = context ? readablePdfRange(context) : quote;
+  let contextOffset = null;
+  if (context) {
+    const before = context.cloneRange();
+    before.setEnd(range.startContainer, range.startOffset);
+    const prefix = readablePdfRange(before);
+    const at = prefix.length + (excerpt[prefix.length] === ' ' ? 1 : 0);
+    if (excerpt.startsWith(prefix) && excerpt.startsWith(quote, at)) contextOffset = at;
+  }
+  return { text, offset, pageText, quote: quote !== text ? quote : undefined, context: excerpt, contextOffset };
 }
 function validViewAnchor(paper, item) {
   if (item.scope === 'paperArticle') return !item.needsReview && paperArticleAnchorAvailable(paper, item);
@@ -1321,7 +1330,8 @@ function selectionLookupInput(paper, selection, settings, explanationLanguage, g
   // Reader and Paper block offsets refer to the complete displayed paragraph. Other
   // rendered surfaces retain up to 300 preceding characters with their selection.
   const contextOffset = blockContext != null ? selection.displayOffset ?? selection.offset
-    : !isPdfScope(selection.scope) && Number.isInteger(selection.displayOffset) ? Math.min(300, selection.displayOffset) : null;
+    : isPdfScope(selection.scope) ? selection.contextOffset
+      : Number.isInteger(selection.displayOffset) ? Math.min(300, selection.displayOffset) : null;
   const from = translated ? settings.targetLanguage : settings.sourceLanguage;
   const to = translated ? settings.sourceLanguage : settings.targetLanguage;
   const model = activeAIModel(settings, 'quickLookup');
@@ -3180,17 +3190,19 @@ function App() {
       if (!await prepareTaskAI(config, kind === 'explain' || from !== to ? ['quickLookup'] : [], token)) return;
       let output = quote;
       if (kind === 'translate' && from !== to) {
-        const withContext = context.includes(quote) && spansCompleteSentences(quote, omitInlineImageData(fullContext));
+        const sentence = sentenceForSelectedWord(fullContext, quote, contextOffset);
+        const withContext = Boolean(sentence) || (context.includes(quote) && spansCompleteSentences(quote, omitInlineImageData(fullContext)));
         const strict = strictSelectionTranslationPrompt(quote, from, to, terms);
-        const prompt = withContext ? selectionTranslationPrompt(quote, context, from, to, terms) : strict;
+        const prompt = sentence ? wordTranslationPrompt(quote, sentence, from, to, terms)
+          : withContext ? selectionTranslationPrompt(quote, context, from, to, terms) : strict;
         const system = translationInstructions(config, to, currentPaper.name, selectionTranslationSystem(to));
         output = await generate(model, prompt, system, token);
         // Only a contextual local request has a distinct, non-billable fallback.
-        if (withContext && config.aiProvider !== 'openai' && isLikelyOverexpandedSelection(output, quote)) {
+        if (withContext && config.aiProvider !== 'openai' && isLikelyOverexpandedSelection(output, quote, Boolean(sentence))) {
           setBusy({ label: 'Refining exact selection…' });
           output = await generate(model, strict, system, token);
         }
-        if (isLikelyOverexpandedSelection(output, quote)) throw new Error('The model expanded the selection instead of translating it. Retry with another model.');
+        if (isLikelyOverexpandedSelection(output, quote, Boolean(sentence))) throw new Error('The model expanded the selection instead of translating it. Retry with another model.');
       } else if (kind === 'explain') {
         output = await generate(model, explainPrompt(quote, context, explanationLanguage), 'You are a patient academic explainer. Explain accurately and simply.', token);
       }

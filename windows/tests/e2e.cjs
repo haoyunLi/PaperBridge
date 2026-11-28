@@ -571,6 +571,19 @@ async function run() {
     assert.match(await page.locator('.inspector blockquote').innerText(), /^Abstract$/);
     await page.getByRole('button', { name: 'Previous page' }).click();
     await page.waitForFunction(() => document.querySelector('.pdf-toolbar')?.textContent.includes('page 1 of ') && document.querySelector('.textLayer[data-page="1"]'));
+    await page.locator('.textLayer[data-page="1"] span').filter({ hasText: 'PaperBridge extraction.' }).first().evaluate(span => {
+      const start = span.textContent.indexOf('extraction');
+      const range = document.createRange();
+      range.setStart(span.firstChild, start); range.setEnd(span.firstChild, start + 'extraction'.length);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await page.locator('.inspector blockquote').getByText('extraction', { exact: true }).waitFor();
+    forcedGenerateResponses.push('提取');
+    await page.locator('.inspector').getByRole('button', { name: 'Translate', exact: true }).click();
+    await page.locator('.inspector-result.translate').getByText('提取', { exact: true }).waitFor();
+    assert.match(generateRequests.at(-1).prompt, /PaperBridge _____\./);
+    assert.doesNotMatch(generateRequests.at(-1).prompt, /It uses attention/);
     const multilineQuote = 'PaperBridge extraction. It uses';
     const multilineNote = 'This note spans two original PDF lines.';
     const multilineAnchor = await page.evaluate(() => {
