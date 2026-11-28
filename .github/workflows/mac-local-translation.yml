@@ -52,9 +52,14 @@ jobs:
           weights = next(m for m in json.loads((folder / 'tags.json').read_text())['models'] if m['name'] == 'translategemma:4b')
           assert weights['digest'] == 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1'
           PY
-          if [[ "$GITHUB_REF_NAME" == mac-translation-check-paragraph-reuse-* ]]; then
-            "$RUNNER_TEMP/compare-local" --paragraph-reuse "$out/paragraph-reuse.json"
-            python3 - "$RUNNER_TEMP/ollama-serve.log" "$out/paragraph-reuse.json" <<'PY'
+          case "$GITHUB_REF_NAME" in
+            mac-translation-check-paragraph-reuse-*) reuse=paragraph-reuse ;;
+            mac-translation-check-explanation-reuse-*) reuse=explanation-reuse ;;
+            *) reuse="" ;;
+          esac
+          if [[ -n "$reuse" ]]; then
+            "$RUNNER_TEMP/compare-local" "--$reuse" "$out/$reuse.json"
+            python3 - "$RUNNER_TEMP/ollama-serve.log" "$out/$reuse.json" <<'PY'
           import json, pathlib, sys
           rows = pathlib.Path(sys.argv[1]).read_text().splitlines()
           count = sum('POST' in row and '"/api/generate"' in row for row in rows)

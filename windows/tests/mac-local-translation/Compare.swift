@@ -116,11 +116,38 @@ struct CompareLocalTranslation {
     }
 
     @MainActor
+    static func compareExplanationReuse(_ model: PaperReaderViewModel, outputURL: URL) async throws {
+        let text = "At 300 K, the mean voltage was 1.25 V. The difference was not statistically significant (p = 0.08)."
+        model.settings = AppSettings()
+        model.settings.ollamaBaseURL = "http://127.0.0.1:11491"
+        model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
+            cleanedText: text, paragraphs: [text], excludedReferenceParagraphs: [], referenceSectionTitle: nil))
+        model.selectParagraphForExplanation(1)
+        let actions: [(String, ReaderLanguage)] = [
+            ("first", .english), ("repeat", .english), ("change language", .simplifiedChinese), ("restore language", .english)
+        ]
+        var results: [[String: String]] = []
+        for (action, language) in actions {
+            model.explanationLanguage = language
+            model.explainSelectedParagraph()
+            try await waitForTranslation(model)
+            guard !model.explanationText.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            results.append(["action": action, "language": language.displayName, "model": model.settings.activeExplainModel,
+                "status": model.statusMessage, "explanation": model.explanationText])
+        }
+        try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted]).write(to: outputURL, options: .atomic)
+    }
+
+    @MainActor
     static func main() async throws {
         let arguments = CommandLine.arguments
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
+        if arguments.count == 3 && arguments[1] == "--explanation-reuse" {
+            try await compareExplanationReuse(model, outputURL: URL(fileURLWithPath: arguments[2]))
+            return
+        }
         if arguments.count == 3 && arguments[1] == "--paragraph-reuse" {
             try await compareParagraphReuse(model, outputURL: URL(fileURLWithPath: arguments[2]))
             return
