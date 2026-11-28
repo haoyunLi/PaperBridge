@@ -1,0 +1,31 @@
+name: Diagnose verified update handoff
+on:
+  push:
+    tags: ['windows-update-diagnostic-*']
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - run: npm ci
+      - run: npm run pack
+      - name: Run the update interaction with browser API diagnostics
+        timeout-minutes: 3
+        env:
+          DEBUG: pw:api
+        run: |
+          $env:PAPERBRIDGE_TEST_EXECUTABLE=(Resolve-Path release/win-unpacked/PaperBridge.exe).Path
+          node tests/update-restart-e2e.cjs
+          exit $LASTEXITCODE
