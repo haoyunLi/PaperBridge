@@ -53,13 +53,17 @@ struct CompareLocalTranslation {
     }
 
     @MainActor
-    static func compareSelectedWords(_ model: PaperReaderViewModel, sourceURL: URL, outputURL: URL) async throws {
+    static func compareSelectedWords(_ model: PaperReaderViewModel, sourceURL: URL, outputURL: URL, reverse: Bool) async throws {
         let samples = try JSONDecoder().decode([WordSample].self, from: Data(contentsOf: sourceURL))
         let text = samples.map(\.sentence).joined(separator: " ")
         model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
             cleanedText: text, paragraphs: [text], excludedReferenceParagraphs: [], referenceSectionTitle: nil))
         model.settings = AppSettings()
         model.settings.ollamaBaseURL = "http://127.0.0.1:11491"
+        if reverse {
+            model.settings.sourceLanguage = .simplifiedChinese
+            model.settings.targetLanguage = .english
+        }
         var records: [[String: Any]] = []
         for sample in samples {
             let paragraph = text as NSString
@@ -77,7 +81,7 @@ struct CompareLocalTranslation {
             }
             let translation = model.selectionTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
             records.append(["word": sample.word, "sentence": sample.sentence, "rangeLocation": word.location,
-                "translation": translation, "expectedMeaning": sample.translations.contains(translation),
+                "translation": translation, "expectedMeaning": sample.translations.contains { $0.caseInsensitiveCompare(translation) == .orderedSame },
                 "error": model.selectionLookupError ?? ""])
         }
         try JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys]).write(to: outputURL, options: .atomic)
@@ -89,9 +93,9 @@ struct CompareLocalTranslation {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
-        if arguments.count == 4 && arguments[1] == "--selection-terms" {
+        if arguments.count == 4 && ["--selection-terms", "--selection-terms-reverse"].contains(arguments[1]) {
             try await compareSelectedWords(model, sourceURL: URL(fileURLWithPath: arguments[2]),
-                outputURL: URL(fileURLWithPath: arguments[3]))
+                outputURL: URL(fileURLWithPath: arguments[3]), reverse: arguments[1] == "--selection-terms-reverse")
             return
         }
         let article = try JSONDecoder().decode(Article.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))

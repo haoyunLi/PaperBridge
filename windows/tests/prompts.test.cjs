@@ -175,8 +175,8 @@ test('selected terms use their exact word boundaries and their own sentence', as
   assert.equal(isLikelyOverexpandedSelection('电流', 'current', true), false);
   const sentenceAt = (...args) => selectedTermContext(...args)?.sentence ?? '';
   const source = 'The bank issued a loan. The river bank eroded.';
-  assert.deepEqual(selectedTermContext(source, 'bank ', source.lastIndexOf('bank')), { term: 'bank', wordCount: 1, sentence: 'The river _____ eroded.' });
-  assert.deepEqual(selectedTermContext(source, ' river bank ', source.indexOf(' river')), { term: 'river bank', wordCount: 2, sentence: 'The _____ eroded.' });
+  assert.deepEqual(selectedTermContext(source, 'bank ', source.lastIndexOf('bank')), { term: 'bank', glossaryEntry: false, sentence: 'The river _____ eroded.' });
+  assert.deepEqual(selectedTermContext(source, ' river bank ', source.indexOf(' river')), { term: 'river bank', glossaryEntry: true, sentence: 'The _____ eroded.' });
   assert.equal(selectedTermContext(source, 'river ban', source.indexOf('river')), null);
   assert.equal(selectedTermContext(source, 'issued a loan. The', source.indexOf('issued')), null);
   assert.equal(selectedTermContext('A control arm gives force.', 'control arm gives force', 2), null);
@@ -190,9 +190,21 @@ test('selected terms use their exact word boundaries and their own sentence', as
   assert.equal(sentenceAt('A bank ' + 'b'.repeat(700), 'bank', 2), '');
 });
 
+test('a selected term only keeps a percentage supplied by the term or its approved translation', async () => {
+  const { selectedTermContext, includesUnselectedPercentage } = await import('../src/prompts.mjs');
+  const text = '估计值的百分之九十五置信区间较宽。';
+  const selected = selectedTermContext(text, '置信区间', text.indexOf('置信区间'), 'Simplified Chinese');
+  assert.equal(selected.glossaryEntry, true);
+  assert.equal(includesUnselectedPercentage('95% confidence interval', selected), true);
+  assert.equal(includesUnselectedPercentage('confidence interval', selected), false);
+  assert.equal(includesUnselectedPercentage('95% confidence interval', selected, [{ source: '置信区间', target: '95% confidence interval' }]), false);
+  assert.equal(includesUnselectedPercentage('95% confidence interval', { ...selected, term: '95％ 置信区间' }), false);
+  assert.equal(includesUnselectedPercentage('95% confidence interval', { ...selected, sentence: '估计值的_____较宽。' }), false);
+});
+
 test('the length guard flags excessive output for short selections', async () => {
   const { isLikelyOverexpandedSelection, selectionTranslationCacheVersion } = await import('../src/prompts.mjs');
-  assert.equal(selectionTranslationCacheVersion, 'selection-translation-v5');
+  assert.equal(selectionTranslationCacheVersion, 'selection-translation-v6');
   assert.equal(isLikelyOverexpandedSelection('x'.repeat(49), 'short phrase'), true);
   assert.equal(isLikelyOverexpandedSelection('concise translation', 'short phrase'), false);
   assert.equal(isLikelyOverexpandedSelection('x'.repeat(1000), 's'.repeat(321)), false);

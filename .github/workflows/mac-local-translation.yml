@@ -53,7 +53,9 @@ jobs:
           assert weights['digest'] == 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1'
           PY
           if [[ "$GITHUB_REF_NAME" == mac-translation-check-terms-* ]]; then
-            "$RUNNER_TEMP/compare-local" --selection-terms windows/tests/mac-parity/selection-terms.json "$out/selection-terms.json"
+            terms=selection-terms
+            [[ "$GITHUB_REF_NAME" != *-reverse ]] || terms=selection-terms-reverse
+            "$RUNNER_TEMP/compare-local" "--$terms" "windows/tests/mac-parity/$terms.json" "$out/selection-terms.json"
             curl -fsS "http://$OLLAMA_HOST/api/ps" > "$out/model-runtime.json"
             sysctl -n machdep.cpu.brand_string > "$out/processor.txt"
             exit 0

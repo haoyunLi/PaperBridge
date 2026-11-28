@@ -7,13 +7,14 @@ const { observeLocalOllama } = require('./observe-local-ollama.cjs');
 const { openPasteText, loadPastedText } = require('./sidebar-controls.cjs');
 
 async function run() {
-  const samples = require('./mac-parity/selection-terms.json');
+  const reverse = process.argv.includes('--reverse');
+  const samples = reverse ? require('./mac-parity/selection-terms-reverse.json') : require('./mac-parity/selection-terms.json');
   const root = path.resolve(__dirname, '..');
   const workspace = fs.mkdtempSync(path.join(root, 'test-artifacts', 'local-term-meanings-'));
   const model = 'translategemma:4b';
   const proxy = await observeLocalOllama('http://127.0.0.1:11434');
   fs.writeFileSync(path.join(workspace, 'settings.json'), JSON.stringify({
-    ...defaults, ollamaBaseURL: proxy.url, quickLookupModel: model, autoCheckUpdates: false, onboardingCompletedVersion: 1
+    ...defaults, ...(reverse && { sourceLanguage: 'Simplified Chinese', targetLanguage: 'English' }), ollamaBaseURL: proxy.url, quickLookupModel: model, autoCheckUpdates: false, onboardingCompletedVersion: 1
   }));
   const executablePath = process.env.PAPERBRIDGE_TEST_EXECUTABLE;
   let app;
@@ -25,7 +26,7 @@ async function run() {
     await page.locator('.paste-area').fill(samples.map(sample => sample.sentence).join(' '));
     await loadPastedText(page, { view: 'Reader' });
     const results = [];
-    for (const { word, sentence, translations } of samples) {
+    for (const { word, sentence, translations, drag, allowStrictRetry } of samples) {
       const callsBefore = proxy.calls.length;
       const surface = page.locator('#block-1 .source-text');
       const points = await surface.evaluate((element, { word, sentence }) => {
@@ -42,7 +43,7 @@ async function run() {
         return { from: first.left + 0.2, to: last.right - 0.2, centerX: first.left + first.width / 2,
           firstY: first.top + first.height / 2, lastY: last.top + last.height / 2 };
       }, { word, sentence });
-      if (word.includes(' ')) {
+      if (drag || word.includes(' ')) {
         await page.mouse.move(points.from, points.firstY);
         await page.mouse.down();
         await page.mouse.move(points.to, points.lastY, { steps: 8 });
@@ -58,14 +59,18 @@ async function run() {
       await output.waitFor({ timeout: 120000 });
       const translation = (await output.innerText()).trim();
       const requests = proxy.calls.slice(callsBefore);
-      results.push({ word, rawSelection, sentence, translation, requests: requests.length, responses: requests.map(request => request.response), usedSentence: requests[0]?.prompt.includes(sentence.replace(word, '_____')),
-        expectedMeaning: translations.includes(translation) });
+      const reference = sentence.replace(word, '_____');
+      const strictRetry = allowStrictRetry && requests.length === 2 && requests[1].prompt.startsWith('Translate only the exact text between')
+        && !requests[1].prompt.includes(reference);
+      results.push({ word, rawSelection, sentence, translation, requests: requests.length, responses: requests.map(request => request.response),
+        usedSentence: requests[0]?.prompt.includes(reference), withinRequestLimit: requests.length === 1 || Boolean(strictRetry),
+        expectedMeaning: translations.some(value => value.toLowerCase() === translation.toLowerCase()) });
     }
     const loaded = await fetch('http://127.0.0.1:11434/api/ps').then(response => response.json());
     const report = { version: await app.evaluate(({ app }) => app.getVersion()), model, vram: loaded.models.find(entry => entry.name === model)?.size_vram, results };
     fs.writeFileSync(path.join(workspace, 'meanings.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify({ workspace, ...report }));
-    assert.ok(results.every(result => result.usedSentence && result.expectedMeaning && result.requests === 1));
+    assert.ok(results.every(result => result.usedSentence && result.expectedMeaning && result.withinRequestLimit));
   } finally {
     if (app) await app.close();
     await proxy.close();

@@ -27,6 +27,21 @@ test('Auto reuses the installed parser after independently confirming the CPU an
   assert.deepEqual(restored.devices, ['Radeon']);
 });
 
+test('a read-only ONNX check describes calibration separately from a confirmed device', async () => {
+  for (const [reason, message] of [
+    ['calibration_required', /OCR performance.*DirectML and CPU/],
+    ['calibration_pending', /uses CPU until a GPU calibration threshold/],
+    ['selection_unavailable', /device was not reported/]
+  ]) {
+    const probe = { status: 'ok', data: { selected_device: { device: null, adapter: null, backend: 'dml', reason } } };
+    const runtime = await onnxRuntime('auto', () => probe);
+    assert.equal(runtime.checked, true);
+    assert.equal(runtime.directml, false);
+    assert.deepEqual(runtime.devices, []);
+    assert.match(runtime.description, message);
+  }
+});
+
 test('Auto requires a confirmed CPU, and a manual or cancelled check never retries', async () => {
   for (const second of [undefined, failed, { status: 'ok' }, gpu]) {
     const modes = [];

@@ -1,5 +1,11 @@
 # Windows AMD 真机回归
 
+## 中文选词译回英文
+
+在 RX 7800 XT 上把 Reader 的原文设为简体中文、译文设为英文。0.2.156 的 4B 将十二克样品的「质量」译为 `weight`，也把选区「置信区间」以外的 95% 带入译文。0.2.157 的打包版使用同一权重，两轮均能把样品质量译为 `mass`、论文质量译为 `quality`。功率、电流和样本量分别得到 `power`、`Current` 和 `sample size`。四处用鼠标双击，两处用鼠标拖选。
+
+「置信区间」第一次仍得到 `95% confidence interval`。阅读器检测到百分数来自周围的句子，再用精确选区做一次本地翻译，返回 `Confidence interval`。其余五例各用一次请求。英文到中文的十二例在此版本也逐例复测通过。[中文例句](tests/mac-parity/selection-terms-reverse.json) · [真机操作脚本](tests/live-selection-terms.cjs)
+
 ## 长路径下从首次引导安装 OCR
 
 在这台 RX 7800 XT 上，从空工具目录点击「Install MinerU」，0.2.155 在构建 `jieba` 时报告文件名过长。缩短构建路径后，解析器可以安装和识别显卡，但 Python 在实际解析扫描件时仍找不到已安装的深层模块。0.2.156 给构建缓存建立临时短路径，并为解析器自己的 Python 环境提供可访问长文件名的导入路径。已安装的环境可以直接复用。[安装回归](tests/setup.test.cjs) · [解析器环境回归](tests/mineru-discovery.test.cjs)

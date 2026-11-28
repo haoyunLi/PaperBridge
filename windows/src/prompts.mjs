@@ -19,7 +19,7 @@ Preserve paragraph breaks, scientific meaning, named entities, gene symbols, uni
 ${terminologyPrompt(terms)}
 Paper excerpt:
 ${text}`;
-export const selectionTranslationCacheVersion = 'selection-translation-v5';
+export const selectionTranslationCacheVersion = 'selection-translation-v6';
 export const omitInlineImageData = text => String(text || '').replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[local image]');
 export function selectionContext(context, selection, maximumLength, { offset, text = selection, markRepeated = false } = {}) {
   const source = String(context || '');
@@ -45,7 +45,7 @@ export function selectionContext(context, selection, maximumLength, { offset, te
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 
-export function selectedTermContext(source, selection, offset) {
+export function selectedTermContext(source, selection, offset, sourceLanguage) {
   if (!Number.isInteger(offset) || offset < 0 || !source.startsWith(selection, offset)) return null;
   // Windows double-click selects the following space. Keep the user's original range for notes.
   const term = selection.trim();
@@ -62,7 +62,8 @@ export function selectedTermContext(source, selection, offset) {
       parts.some(part => !part.isWordLike && !/^(?:[ \t\u00a0]+|[-\u2010\u2011])$/u.test(part.segment))) return null;
   const left = sentence.segment.slice(0, at), right = sentence.segment.slice(end);
   if (!/\p{L}/u.test(left + right)) return null;
-  return { term, wordCount: words.length, sentence: omitInlineImageData(left + '_____' + right).trim() };
+  const glossaryEntry = words.length > 1 || sourceLanguage === 'Simplified Chinese' || sourceLanguage === 'Traditional Chinese';
+  return { term, glossaryEntry, sentence: omitInlineImageData(left + '_____' + right).trim() };
 }
 
 export function spansCompleteSentences(selection, context) {
@@ -89,8 +90,8 @@ ${context}
 <<<PAPERBRIDGE_SELECTION_TRANSLATE_ONLY>>>
 ${selection}
 <<<END_PAPERBRIDGE_SELECTION>>>`;
-export function termTranslationPrompt({ term, sentence, wordCount }, source, target, terms = []) {
-  if (wordCount > 1) return `A reader is building an ${source} to ${target} glossary. Use the sentence only to identify the field and meaning of the entry.
+export function termTranslationPrompt({ term, sentence, glossaryEntry }, source, target, terms = []) {
+  if (glossaryEntry) return `A reader is building ${/^[aeiou]/i.test(source) ? 'an' : 'a'} ${source} to ${target} glossary. Use the sentence only to identify the field and meaning of the entry.
 ${terminologyPrompt(terms)}Sentence with the entry omitted: ${sentence}
 ${source} glossary entry: ${term}
 ${target} equivalent (the entry only):`;
@@ -108,6 +109,15 @@ ${terminologyPrompt(terms)}
 <<<PAPERBRIDGE_SELECTION_TRANSLATE_ONLY>>>
 ${selection}
 <<<END_PAPERBRIDGE_SELECTION>>>`;
+// A reference sentence may specify a confidence level or rate outside the marked term.
+const percentageValue = /(?:\p{Nd}[\p{Nd}.,\u066b\u066c]*\s*(?:[%‰٪]|per\s?cent\b)|(?:百|千)分之\s*[\p{N}零〇一二两兩三四五六七八九十百千万萬点點]+)/iu;
+export function includesUnselectedPercentage(output, context, terms = []) {
+  if (!context || !percentageValue.test(output.normalize('NFKC')) || !percentageValue.test(context.sentence.normalize('NFKC'))
+      || percentageValue.test(context.term.normalize('NFKC'))) return false;
+  return !terms.some(entry => entry.source.trim().toLocaleLowerCase() === context.term.toLocaleLowerCase()
+    && entry.target.trim() === output.trim());
+}
+
 export const isLikelyOverexpandedSelection = (output, selection, shortTerm = false) => {
   const selectionLength = String(selection || '').trim().length;
   const result = String(output || '').trim();

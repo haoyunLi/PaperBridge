@@ -8,6 +8,8 @@
 | G14 应用内更新 | 发现新版、跳过、下载、校验。安装版可立即打开向导，或指定这次退出时保存阅读进度并打开已校验的 Setup。便携版可退出并在文件资源管理器选中新版。0.2.154 的更新设置还可保存后直接打开已校验的便携版，Windows 请求确认时显示任务栏提示。 | 与 Mac 同等的自动安装和重启体验。 |
 | G15 Windows 分发与签名 | GitHub 下载、构建来源证明、SHA-256 校验，以及全新 Windows 的安装版和便携版启动。 | Windows 信任的发布者签名。 |
 
+在一台初始没有 Ollama 的 Windows 机器上，公开 0.2.154 通过首次引导安装 Ollama、取消并续传 4B 模型、用 CPU 完成传感器段落翻译。随后通过同一引导安装可选 OCR，取消并重试后成功读出无文字层扫描件中的四个内容块，将峰值译为「532 纳米」，并保留三次试验后峰值位置没有变化的结论。[全新 Windows 上的安装与实译](https://github.com/haoyunLi/PaperBridge/actions/runs/46152371089)
+
 0.2.154 的两个公开 EXE 均已从 GitHub 下载并复核。公开 0.2.150 升级后，安装版读回原来的书签和笔记；便携版保留了真实 emcee 论文的原 PDF 第 2 页和 125% 缩放、18 号字号、图书馆标签、AMD 译文、选区笔记和术语。[0.2.154 发布验收](https://github.com/haoyunLi/PaperBridge/actions/runs/46149441988)
 
 GitHub 正式版 0.2.150 的安装包和便携包已通过全新 Windows 的公开下载与启动验收。本机从公开 0.2.140 便携版更新，保留了 AMD 生成的中文译文、77 K 选区笔记和书签。一台初始没有 Ollama 的 Windows 主机还通过首次引导安装了 Ollama，取消并续传 4B 模型，用 CPU 得到了温度传感器段落的中文译文，重开后读回了结果。[0.2.150 发布验收](https://github.com/haoyunLi/PaperBridge/actions/runs/46144547778) · [0.2.150 全新环境实测](https://github.com/haoyunLi/PaperBridge/actions/runs/46147140777)

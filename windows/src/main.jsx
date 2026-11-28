@@ -20,7 +20,7 @@ import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnc
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
 import { blockMarkdown, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
-import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, explainPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
+import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, includesUnselectedPercentage, explainPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
 import { libraryLabel, referenceBlockIds, sectionRanges, overviewSectionIds, translationRangeIds, qualityIssues, summaryNeedsTextRefresh, markdownSummaryTextVersion, legacySummaryTextNotice, staleSummaryNotice, summarySourceBlocks, summarySourceBatches, validatedSummaryQuote, summaryQuoteMatch, parseSummaryClaims, summarySourceCandidates, claimsMarkdown, revalidateSummaryClaims, remapSummaryEvidence, reflowBlock, mergeBlocks, editedParagraphs } from './paper.mjs';
 import { analysisSourceText, anchorText, locateMineruPages, mineruPageMapVersion, protectStructuredMarkdown, pythonImportBeforeListing, readableMineruBlocks, restoreStructuredTranslations, usesSharedMarkdown, withSharedMarkdownTranslation } from './academicMarkdown.mjs';
 import { PARSER_SETTING_KEYS, TASK_SETTING_KEYS, snapshotPaperSettings, restorePaperSettings } from './paperSettings.mjs';
@@ -3192,19 +3192,21 @@ function App() {
       if (!await prepareTaskAI(config, kind === 'explain' || from !== to ? ['quickLookup'] : [], token)) return;
       let output = quote;
       if (kind === 'translate' && from !== to) {
-        const term = selectedTermContext(fullContext, quote, contextOffset);
+        const term = selectedTermContext(fullContext, quote, contextOffset, from);
         const withContext = Boolean(term) || (context.includes(quote) && spansCompleteSentences(quote, omitInlineImageData(fullContext)));
         const strict = strictSelectionTranslationPrompt(quote, from, to, terms);
         const prompt = term ? termTranslationPrompt(term, from, to, terms)
           : withContext ? selectionTranslationPrompt(quote, context, from, to, terms) : strict;
         const instructions = glossaryEntry => translationInstructions(config, to, currentPaper.name, selectionTranslationSystem(to, glossaryEntry));
-        output = await generate(model, prompt, instructions(term?.wordCount > 1), token);
+        output = await generate(model, prompt, instructions(term?.glossaryEntry), token);
+        let expanded = isLikelyOverexpandedSelection(output, quote, Boolean(term)) || includesUnselectedPercentage(output, term, terms);
         // Only a contextual local request has a distinct, non-billable fallback.
-        if (withContext && config.aiProvider !== 'openai' && isLikelyOverexpandedSelection(output, quote, Boolean(term))) {
+        if (expanded && withContext && config.aiProvider !== 'openai') {
           setBusy({ label: 'Refining exact selection…' });
           output = await generate(model, strict, instructions(false), token);
+          expanded = isLikelyOverexpandedSelection(output, quote, Boolean(term));
         }
-        if (isLikelyOverexpandedSelection(output, quote, Boolean(term))) throw new Error('The model expanded the selection instead of translating it. Retry with another model.');
+        if (expanded) throw new Error('The model expanded the selection instead of translating it. Retry with another model.');
       } else if (kind === 'explain') {
         output = await generate(model, explainPrompt(quote, context, explanationLanguage), 'You are a patient academic explainer. Explain accurately and simply.', token);
       }

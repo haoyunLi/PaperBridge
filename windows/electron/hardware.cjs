@@ -123,7 +123,13 @@ async function onnxRuntime(backend, inspect, signal) {
   const adapter = device?.adapter?.name;
   const directml = device?.device === 'gpu' && device.backend === 'dml';
   const mode = backend === 'pipeline' ? 'ONNX compatibility mode uses' : 'ONNX Auto selects';
-  let description = 'ONNX runtime available; execution device unreported';
+  let description = 'ONNX runtime is available. The execution device was not reported';
+  if (!device?.device && device?.reason === 'calibration_required' && device.backend === 'dml') {
+    description = 'ONNX Auto uses OCR performance to choose between DirectML and CPU';
+  }
+  if (!device?.device && device?.reason === 'calibration_pending') {
+    description = 'ONNX uses CPU until a GPU calibration threshold is available';
+  }
   if (device?.device === 'cpu') description = `${mode} CPU`;
   if (device?.device === 'gpu') description = `${mode} ${directml ? 'DirectML' : 'GPU'}${adapter ? ` on ${adapter}` : ''}`;
   return { checked: true, engine: 'onnx', directml, devices: directml && adapter ? [adapter] : [], description };
