@@ -52,7 +52,7 @@ jobs:
         env:
           PAPERBRIDGE_LIVE_INSTALL_MINERU: '1'
           PAPERBRIDGE_TOOLS_ROOT: ${{ runner.temp }}/Clean OCR Tools
-        run: node tests/live-ocr.cjs --onboarding-install --fax
+        run: node tests/live-ocr.cjs --onboarding-install --retry-install --fax
       - uses: actions/upload-artifact@v4
         if: always()
         with:

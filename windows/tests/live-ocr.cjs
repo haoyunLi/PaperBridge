@@ -51,7 +51,21 @@ async function run() {
       await page.evaluate(() => window.paperBridge.onProgress(event => {
         if (event.kind === 'setup' && event.message) void window.recordParserSetup(event.message);
       }));
-      await guide.getByRole('button', { name: 'Install MinerU', exact: true }).click();
+      const install = guide.getByRole('button', { name: 'Install MinerU', exact: true });
+      await install.click();
+      if (process.argv.includes('--retry-install')) {
+        await guide.getByText(/Installing MinerU and its parsing components/).first().waitFor({ timeout: 12 * 60000 });
+        const cancel = guide.getByRole('button', { name: 'Cancel setup', exact: true });
+        await cancel.click();
+        // The button changes to “Cancelling…” while the installer is still stopping.
+        await install.click({ trial: true, timeout: 2 * 60000 });
+        assert.equal(fs.existsSync(path.join(toolsRoot, 'mineru.installing')), false);
+        assert.equal(fs.existsSync(path.join(toolsRoot, 'mineru', 'Scripts', 'mineru.exe')), false);
+        installReport.cancelledBeforeActivation = true;
+        saveInstallReport();
+        await install.click();
+        await guide.locator('.onboarding-error').waitFor({ state: 'hidden' });
+      }
       const error = guide.locator('.onboarding-error');
       const timeout = 25 * 60000;
       await Promise.race([
@@ -82,7 +96,17 @@ async function run() {
       assert.equal(detected.runtime.directml, false);
       assert.match(detected.runtime.description, onboarding ? /CPU/i : /compatibility mode uses CPU/);
     }
-    if (installMineru) assert.equal(detected.source, 'managed');
+    if (installMineru) {
+      const expected = fs.realpathSync(path.join(toolsRoot, 'mineru', 'Scripts', 'mineru.exe'));
+      assert.equal(fs.realpathSync(detected.executable), expected, 'Setup must use the just-installed parser');
+      // Getting Started saves this exact path. Clearing the configured path must still discover it.
+      const automatic = await page.evaluate(async () => {
+        const { settings } = await window.paperBridge.bootstrap();
+        return window.paperBridge.mineruStatus('', settings.mineruBackend);
+      });
+      assert.equal(automatic.source, 'managed');
+      assert.equal(fs.realpathSync(automatic.executable), expected);
+    }
     if (onboarding) {
       Object.assign(installReport, { setupSeconds, mineruVersion: detected.version, runtime: detected.runtime, source: detected.source });
       saveInstallReport();
