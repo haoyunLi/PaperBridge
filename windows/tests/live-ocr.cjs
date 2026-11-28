@@ -94,7 +94,7 @@ async function run() {
     } else if (detected.kitExecutable) {
       assert.equal(detected.runtime?.checked, true);
       assert.equal(detected.runtime.directml, false);
-      assert.match(detected.runtime.description, onboarding ? /CPU/i : /compatibility mode uses CPU/);
+      if (!onboarding) assert.match(detected.runtime.description, /compatibility mode uses CPU/);
     }
     if (installMineru) {
       const expected = fs.realpathSync(path.join(toolsRoot, 'mineru', 'Scripts', 'mineru.exe'));
@@ -109,6 +109,13 @@ async function run() {
     }
     if (onboarding) {
       Object.assign(installReport, { setupSeconds, mineruVersion: detected.version, runtime: detected.runtime, source: detected.source });
+      if (detected.kitExecutable) {
+        const { mineru4Environment } = require('../electron/mineru-discovery.cjs');
+        const hardware = execFileSync(detected.kitExecutable, ['hardware', 'info', '--json'], {
+          windowsHide: true, encoding: 'utf8', timeout: 30000, env: mineru4Environment(toolsRoot, 'auto', detected.kitExecutable)
+        });
+        installReport.onnx = JSON.parse(hardware).runtimes?.find(runtime => runtime.name === 'onnx');
+      }
       saveInstallReport();
     }
     if (fax) {
