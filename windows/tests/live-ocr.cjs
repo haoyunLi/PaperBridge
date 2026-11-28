@@ -8,7 +8,7 @@ const { mineruPython } = require('../electron/mineru-discovery.cjs');
 
 async function run() {
   const root = path.resolve(__dirname, '..');
-  const artifacts = path.join(root, 'test-artifacts');
+  const artifacts = process.env.PAPERBRIDGE_LIVE_ARTIFACTS || path.join(root, 'test-artifacts');
   const installMineru = process.env.PAPERBRIDGE_LIVE_INSTALL_MINERU === '1';
   const expectDirectML = process.env.PAPERBRIDGE_LIVE_DIRECTML === '1';
   const toolsRoot = process.env.PAPERBRIDGE_TOOLS_ROOT;
