@@ -277,7 +277,12 @@ async function run() {
       node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
     await page.getByLabel('Note for selected passage').fill(noteText);
+    await page.evaluate(()=>{
+      window.testPointer=[];
+      for(const type of ['mousedown','mouseup','click','focusout']) document.addEventListener(type,e=>{window.testPointer.push([type,e.target.tagName,(e.target.textContent||'').trim().slice(0,75)])},true);
+    });
     await portableAction.click();
+    await new Promise(r=>setTimeout(r,1200));console.log('Input and save status', await page.evaluate(()=>({events:window.testPointer,rail:document.querySelector('.workspace-status-rail')?.innerText})));
     await restartedDownload.getByText('Save the latest paper changes before continuing with the update.').waitFor();
     assert.equal(fs.existsSync(revealReceipt), false);
     assert.equal(await page.getByLabel('Note for selected passage').inputValue(), noteText);
