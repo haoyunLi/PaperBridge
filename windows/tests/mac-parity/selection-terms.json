@@ -53,5 +53,60 @@
       "现在",
       "现在的"
     ]
+  },
+  {
+    "word": "control arm",
+    "sentence": "Participants in the control arm received a placebo for six weeks.",
+    "translations": [
+      "对照组",
+      "对照试验组",
+      "安慰剂对照组"
+    ]
+  },
+  {
+    "word": "control arm",
+    "sentence": "The suspension control arm connects the wheel hub to the chassis.",
+    "translations": [
+      "控制臂",
+      "悬架控制臂",
+      "悬挂控制臂",
+      "摆臂",
+      "悬架摆臂"
+    ]
+  },
+  {
+    "word": "reference frame",
+    "sentence": "The video encoder predicted each block from the previous reference frame.",
+    "translations": [
+      "参考帧",
+      "参照帧"
+    ]
+  },
+  {
+    "word": "reference frame",
+    "sentence": "Velocity was measured in an inertial reference frame moving with the observer.",
+    "translations": [
+      "参考系",
+      "参照系",
+      "参考坐标系",
+      "参照坐标系"
+    ]
+  },
+  {
+    "word": "confidence interval",
+    "sentence": "The trial reported a wide confidence interval for the estimated difference.",
+    "translations": [
+      "置信区间",
+      "可信区间"
+    ]
+  },
+  {
+    "word": "sample size",
+    "sentence": "The authors calculated the minimum sample size before collecting observations.",
+    "translations": [
+      "样本量",
+      "样本大小",
+      "样本容量"
+    ]
   }
 ]

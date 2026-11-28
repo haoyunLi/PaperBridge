@@ -1,5 +1,13 @@
 # Windows AMD 真机回归
 
+## 双击单词与拖选术语
+
+在 RX 7800 XT 上用打包版的 Reader 打开包含多义词的英文段落，使用本地 TranslateGemma 4B 翻译选区。Windows 双击会把词后的空格一起选中。0.2.154 对精确文字范围能区分六个单词样例，用鼠标双击时却将两处 `bank` 都译为「银行」，两处 `cell` 都译为「细胞」，两处 `current` 都译为「当前」。
+
+0.2.155 在同一台机器上用鼠标双击，六处分别得到「河岸／银行」「电池／细胞」「电流／当前」。拖选临床论文与车辆悬架中的 `control arm`，分别得到「对照组／控制臂」。视频编码与物理语境的 `reference frame` 分别得到「参考帧／参考系」。另外两处 `confidence interval` 和 `sample size` 返回「置信区间」与「样本量」。12 次操作各使用一次本地请求，Ollama 报告模型占用 2,881,948,220 字节显存。[鼠标操作测试](tests/live-selection-terms.cjs) · [完整英文例句](tests/mac-parity/selection-terms.json)
+
+同一模型权重在 Intel Mac 的原生 1.10.0 阅读器中，对前六个单词依次返回「银行／银行」「细胞／细胞」「电流／电流」。该测试通过原生选区翻译操作提交六个精确位置，运行于 CPU。两端的结果仅描述这些例句。[Mac 原生记录](https://github.com/haoyunLi/PaperBridge/actions/runs/46149207187)
+
 ## 恢复被本地模型中止的翻译批次
 
 15 页《Attention Is All You Need》的 PDF 文字层全文翻译中，TranslateGemma 4B 在一个 4,382 字符的批次上返回 `prediction aborted, token repeat limit reached`。保留旧版生成的失败存档，在 0.2.148 候选版点击「Resume unfinished batches」。应用按短段重新翻译这个批次，约 111 秒后保存了 1,934 字符的结果。随后停止任务并重开，译文逐字一致。Ollama 报告显存占用 2,881,948,220 字节。

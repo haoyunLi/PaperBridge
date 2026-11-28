@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { _electron: electron } = require('playwright-core');
+const { launchTestReader } = require('./launch-test-reader.cjs');
 const { defaults } = require('../electron/storage.cjs');
 const { observeLocalOllama } = require('./observe-local-ollama.cjs');
 const { openPasteText, loadPastedText } = require('./sidebar-controls.cjs');
@@ -18,8 +18,7 @@ async function run() {
   const executablePath = process.env.PAPERBRIDGE_TEST_EXECUTABLE;
   let app;
   try {
-    app = await electron.launch({ ...(executablePath && { executablePath }), cwd: root,
-      args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + path.join(workspace, 'profile')],
+    app = await launchTestReader({ executablePath, cwd: root,
       env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace } });
     const page = await app.firstWindow();
     await openPasteText(page);
@@ -28,24 +27,38 @@ async function run() {
     const results = [];
     for (const { word, sentence, translations } of samples) {
       const callsBefore = proxy.calls.length;
-      await page.locator('#block-1 .source-text').evaluate((surface, { word, sentence }) => {
-        const node = surface.firstChild;
-        const start = node.textContent.indexOf(sentence);
-        if (start < 0) throw Error('Missing sentence in Reader');
-        const offset = start + sentence.indexOf(word);
+      const surface = page.locator('#block-1 .source-text');
+      const points = await surface.evaluate((element, { word, sentence }) => {
+        const node = element.firstChild;
+        const sentenceOffset = node.textContent.indexOf(sentence);
+        if (sentenceOffset < 0 || !sentence.includes(word)) throw Error('Missing term or sentence in Reader');
+        const start = sentenceOffset + sentence.indexOf(word);
         const range = document.createRange();
-        range.setStart(node, offset); range.setEnd(node, offset + word.length);
-        const selected = getSelection();
-        selected.removeAllRanges(); selected.addRange(range);
-        surface.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        range.setStart(node, start); range.setEnd(node, start + word.length);
+        const host = element.closest('.main-scroll');
+        if (host) host.scrollTop += range.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientHeight / 2;
+        const rects = Array.from(range.getClientRects());
+        const first = rects[0], last = rects.at(-1);
+        return { from: first.left + 0.2, to: last.right - 0.2, centerX: first.left + first.width / 2,
+          firstY: first.top + first.height / 2, lastY: last.top + last.height / 2 };
       }, { word, sentence });
+      if (word.includes(' ')) {
+        await page.mouse.move(points.from, points.firstY);
+        await page.mouse.down();
+        await page.mouse.move(points.to, points.lastY, { steps: 8 });
+        await page.mouse.up();
+      } else {
+        await page.mouse.dblclick(points.centerX, points.firstY);
+      }
+      const rawSelection = await page.evaluate(() => String(getSelection()));
+      assert.equal(rawSelection.trim(), word);
       const controls = page.locator('.inspector:visible, .selection-toolbar:visible').filter({ has: page.getByRole('button', { name: 'Translate', exact: true }) }).first();
       await controls.getByRole('button', { name: 'Translate', exact: true }).click();
       const output = controls.locator('.inspector-result.translate p');
       await output.waitFor({ timeout: 120000 });
       const translation = (await output.innerText()).trim();
       const requests = proxy.calls.slice(callsBefore);
-      results.push({ word, sentence, translation, requests: requests.length, usedSentence: requests[0]?.prompt.includes(sentence.replace(word, '_____')),
+      results.push({ word, rawSelection, sentence, translation, requests: requests.length, responses: requests.map(request => request.response), usedSentence: requests[0]?.prompt.includes(sentence.replace(word, '_____')),
         expectedMeaning: translations.includes(translation) });
     }
     const loaded = await fetch('http://127.0.0.1:11434/api/ps').then(response => response.json());

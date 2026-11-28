@@ -169,24 +169,30 @@ test('quick lookup keeps the chosen occurrence and its displayed quote through i
   assert.doesNotMatch(selectionContext('bank loans; river bank.', 'bank', 600, { offset: 3, markRepeated: true }), /<selected>/);
 });
 
-test('one selected lexical word uses only its own sentence, with exact bounds', async () => {
-  const { sentenceForSelectedWord, isLikelyOverexpandedSelection } = await import('../src/prompts.mjs');
+test('selected terms use their exact word boundaries and their own sentence', async () => {
+  const { selectedTermContext, isLikelyOverexpandedSelection } = await import('../src/prompts.mjs');
   assert.equal(isLikelyOverexpandedSelection('河岸在洪水期间被侵蚀。', 'bank', true), true);
   assert.equal(isLikelyOverexpandedSelection('电流', 'current', true), false);
+  const sentenceAt = (...args) => selectedTermContext(...args)?.sentence ?? '';
   const source = 'The bank issued a loan. The river bank eroded.';
-  assert.equal(sentenceForSelectedWord(source, 'bank', source.lastIndexOf('bank')), 'The river _____ eroded.');
-  assert.equal(sentenceForSelectedWord(source, 'ban', source.indexOf('bank')), '');
-  assert.equal(sentenceForSelectedWord(source, 'bank', 0), '');
-  assert.equal(sentenceForSelectedWord(source, 'river bank', source.indexOf('river')), '');
-  assert.equal(sentenceForSelectedWord('Bank.', 'Bank', 0), '');
-  assert.equal(sentenceForSelectedWord('電流。实验中的电流保持稳定。', '电流', 7), '实验中的_____保持稳定。');
-  assert.equal(sentenceForSelectedWord('A bank protects the river bank.', 'bank', 26), 'A bank protects the river _____.');
-  assert.equal(sentenceForSelectedWord('A bank ' + 'b'.repeat(700), 'bank', 2), '');
+  assert.deepEqual(selectedTermContext(source, 'bank ', source.lastIndexOf('bank')), { term: 'bank', wordCount: 1, sentence: 'The river _____ eroded.' });
+  assert.deepEqual(selectedTermContext(source, ' river bank ', source.indexOf(' river')), { term: 'river bank', wordCount: 2, sentence: 'The _____ eroded.' });
+  assert.equal(selectedTermContext(source, 'river ban', source.indexOf('river')), null);
+  assert.equal(selectedTermContext(source, 'issued a loan. The', source.indexOf('issued')), null);
+  assert.equal(selectedTermContext('A control arm gives force.', 'control arm gives force', 2), null);
+  assert.equal(sentenceAt(source, 'bank', source.lastIndexOf('bank')), 'The river _____ eroded.');
+  assert.equal(sentenceAt(source, 'ban', source.indexOf('bank')), '');
+  assert.equal(sentenceAt(source, 'bank', 0), '');
+  assert.equal(sentenceAt(source, 'river bank', source.indexOf('river')), 'The _____ eroded.');
+  assert.equal(sentenceAt('Bank.', 'Bank', 0), '');
+  assert.equal(sentenceAt('電流。实验中的电流保持稳定。', '电流', 7), '实验中的_____保持稳定。');
+  assert.equal(sentenceAt('A bank protects the river bank.', 'bank', 26), 'A bank protects the river _____.');
+  assert.equal(sentenceAt('A bank ' + 'b'.repeat(700), 'bank', 2), '');
 });
 
 test('the length guard flags excessive output for short selections', async () => {
   const { isLikelyOverexpandedSelection, selectionTranslationCacheVersion } = await import('../src/prompts.mjs');
-  assert.equal(selectionTranslationCacheVersion, 'selection-translation-v4');
+  assert.equal(selectionTranslationCacheVersion, 'selection-translation-v5');
   assert.equal(isLikelyOverexpandedSelection('x'.repeat(49), 'short phrase'), true);
   assert.equal(isLikelyOverexpandedSelection('concise translation', 'short phrase'), false);
   assert.equal(isLikelyOverexpandedSelection('x'.repeat(1000), 's'.repeat(321)), false);
