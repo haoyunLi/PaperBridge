@@ -1,12 +1,18 @@
 # Windows AMD 真机回归
 
+## 长路径下从首次引导安装 OCR
+
+在这台 RX 7800 XT 上，从空工具目录点击「Install MinerU」，0.2.155 在构建 `jieba` 时报告文件名过长。缩短构建路径后，解析器可以安装和识别显卡，但 Python 在实际解析扫描件时仍找不到已安装的深层模块。0.2.156 给构建缓存建立临时短路径，并为解析器自己的 Python 环境提供可访问长文件名的导入路径。已安装的环境可以直接复用。[安装回归](tests/setup.test.cjs) · [解析器环境回归](tests/mineru-discovery.test.cjs)
+
+用最终打包版重新从空目录开始。在依赖安装期间点击「Cancel setup」，等待按钮重新可用，再次点击「Install MinerU」。两次操作共约 72 秒，应用自动选中 RX 7800 XT 的 DirectML。未手填解析器路径。随后从引导直接打开没有文字层的传真扫描件，MinerU 提取了 4 个内容块。4B 将峰值译为「碳膜产生了532 nm处的峰值」，并保留了三次试验后峰值位置没有变化的结论。Ollama 报告 2,881,948,220 字节显存。另一份此前已安装但导入失败的长路径环境，升级后也成功打开同一扫描件。[首次安装与扫描件验收](tests/live-ocr.cjs)
+
 ## 双击单词与拖选术语
 
 在 RX 7800 XT 上用打包版的 Reader 打开包含多义词的英文段落，使用本地 TranslateGemma 4B 翻译选区。Windows 双击会把词后的空格一起选中。0.2.154 对精确文字范围能区分六个单词样例，用鼠标双击时却将两处 `bank` 都译为「银行」，两处 `cell` 都译为「细胞」，两处 `current` 都译为「当前」。
 
 0.2.155 在同一台机器上用鼠标双击，六处分别得到「河岸／银行」「电池／细胞」「电流／当前」。拖选临床论文与车辆悬架中的 `control arm`，分别得到「对照组／控制臂」。视频编码与物理语境的 `reference frame` 分别得到「参考帧／参考系」。另外两处 `confidence interval` 和 `sample size` 返回「置信区间」与「样本量」。12 次操作各使用一次本地请求，Ollama 报告模型占用 2,881,948,220 字节显存。[鼠标操作测试](tests/live-selection-terms.cjs) · [完整英文例句](tests/mac-parity/selection-terms.json)
 
-同一模型权重在 Intel Mac 的原生 1.10.0 阅读器中，对前六个单词依次返回「银行／银行」「细胞／细胞」「电流／电流」。该测试通过原生选区翻译操作提交六个精确位置，运行于 CPU。两端的结果仅描述这些例句。[Mac 原生记录](https://github.com/haoyunLi/PaperBridge/actions/runs/46149207187)
+同一模型权重在 Intel Mac 的原生 1.10.0 阅读器中，对前六个单词依次返回「银行／银行」「细胞／细胞」「电流／电流」。扩展到同一组 12 个例句后，Mac 的两处 `control arm` 都返回「对照组」，两处 `reference frame` 分别返回「参考框架」与「参考坐标系」。Windows 用双击和拖选连续跑了三轮，36 次均返回样例预期的词义。Mac 测试通过原生选区操作提交精确位置，在 CPU 上运行；这组结果仅描述所列例句。[Mac 原生十二例记录](https://github.com/haoyunLi/PaperBridge/actions/runs/46150531170)
 
 ## 恢复被本地模型中止的翻译批次
 

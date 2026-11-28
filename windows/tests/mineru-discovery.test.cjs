@@ -279,6 +279,23 @@ test('MinerU 4.1 needs its local kit and sends all PDF pages through ONNX with a
     'A verified ONNX CPU fallback must persist from the device check to the actual parser process');
 });
 
+test('deep Windows virtual environments can import their own long module names in both parsers', { skip: process.platform !== 'win32' }, t => {
+  const { mineruPythonEnvironment } = require('../electron/mineru-discovery.cjs');
+  const { root } = fixture(t);
+  const venv = path.join(root, 'long managed parser folder '.repeat(5).trimEnd());
+  fs.mkdirSync(venv, { recursive: true });
+  const exe = path.join(venv, 'Scripts', 'mineru.exe');
+  const kit = path.join(venv, 'Scripts', 'mineru-kit.exe');
+  const inherited = { PYTHONPATH: path.join(root, 'existing') };
+  assert.equal(mineruPythonEnvironment(exe, inherited), inherited, 'Other launchers keep their environment');
+  fs.writeFileSync(path.join(venv, 'pyvenv.cfg'), 'include-system-site-packages = false');
+  const library = path.toNamespacedPath(path.join(venv, 'Lib', 'site-packages'));
+  assert.equal(mineruPythonEnvironment(exe, inherited).PYTHONPATH, inherited.PYTHONPATH + path.delimiter + library);
+  for (const found of [{ executable: exe, kitExecutable: kit }, { executable: exe }]) {
+    assert.ok(mineruInvocation(found, 'paper.pdf', 'output', 'auto', root).env.PYTHONPATH.split(path.delimiter).includes(library));
+  }
+});
+
 test('MinerU 4 stages chart images in ordinary paths, including when TEMP is deeply nested', { skip: process.platform !== 'win32' }, t => {
   const { root } = fixture(t);
   const kit = { kitExecutable: 'mineru-kit.exe' };

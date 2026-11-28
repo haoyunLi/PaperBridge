@@ -91,18 +91,30 @@ async function* discoveryCandidates(configured, toolsRoot, environment, fileSyst
   }
 }
 
+function mineruPythonEnvironment(executable, environment = process.env) {
+  if (process.platform !== 'win32' || !executable || !path.isAbsolute(executable)) return environment;
+  const scripts = path.dirname(executable);
+  if (path.basename(scripts).toLowerCase() !== 'scripts') return environment;
+  const root = path.dirname(scripts);
+  const packages = path.join(root, 'Lib', 'site-packages');
+  if (packages.length + 128 < 260 || !fs.existsSync(path.join(root, 'pyvenv.cfg'))) return environment;
+  // Python's ordinary import path can hide installed modules at MAX_PATH. Keep explicit
+  // Python paths first and expose this interpreter's own packages using an extended path.
+  return { ...environment, PYTHONPATH: [environment.PYTHONPATH, path.toNamespacedPath(packages)].filter(Boolean).join(path.delimiter) };
+}
+
 async function probeVersion(executable, toolsRoot) {
   const options = { timeout: 15000, windowsHide: true };
   try {
-    const { stdout } = await exec(executable, ['version', '--json'], { ...options, env: mineru4Environment(toolsRoot, 'auto') });
+    const { stdout } = await exec(executable, ['version', '--json'], { ...options, env: mineru4Environment(toolsRoot, 'auto', executable) });
     const version = JSON.parse(stdout).mineru_version;
     if (typeof version === 'string') return `MinerU ${version}`;
   } catch { /* Legacy MinerU uses --version. */ }
-  const result = await exec(executable, ['--version'], options);
+  const result = await exec(executable, ['--version'], { ...options, env: mineruPythonEnvironment(executable) });
   return String(result.stdout || result.stderr || '').trim().slice(0, 200);
 }
 
-function mineru4Environment(toolsRoot, backend) {
+function mineru4Environment(toolsRoot, backend, executable) {
   const home = path.join(toolsRoot, 'mineru4-data');
   const env = {
     ...process.env,
@@ -116,7 +128,7 @@ function mineru4Environment(toolsRoot, backend) {
   // An explicit config path must already exist. Use the default in the private home.
   delete env.MINERU_CONFIG;
   delete env.MINERU_MODEL_STACK;
-  return env;
+  return mineruPythonEnvironment(executable, env);
 }
 
 function createMineruStaging(detected, temporary, localAppData) {
@@ -149,14 +161,14 @@ function mineruInvocation(detected, pdf, output, backend, toolsRoot, cpuFallback
     return {
       command: detected.kitExecutable,
       args: ['parse', path.toNamespacedPath(pdf), '-o', archive, '--format', 'zip', '--pages', 'all', '--tier', 'basic', '--ocr-mode', 'auto'],
-      env: mineru4Environment(toolsRoot, cpuFallback ? 'pipeline' : backend)
+      env: mineru4Environment(toolsRoot, cpuFallback ? 'pipeline' : backend, detected.kitExecutable)
     };
   }
   const args = ['-p', pdf, '-o', output];
   if (backend === 'pipeline' || cpuFallback) args.push('-b', 'pipeline');
   // The legacy pipeline independently auto-selects CUDA unless its process is told to use CPU.
   const env = cpuFallback ? { ...process.env, MINERU_DEVICE_MODE: 'cpu' } : process.env;
-  return { command: detected.executable, args, env };
+  return { command: detected.executable, args, env: mineruPythonEnvironment(detected.executable, env) };
 }
 
 function isFile(file, fileSystem = fs) {
@@ -255,4 +267,4 @@ async function detectMineruExecutable(configured, toolsRoot, options = {}) {
       : 'MinerU was not found in PaperBridge managed tools, on PATH or in the standard per-user Python directories. Install it in Local AI setup or enter its full path.') };
 }
 
-module.exports = { candidates, createMineruStaging, detectMineruExecutable, mineru4Environment, mineruInvocation, mineruPython };
+module.exports = { candidates, createMineruStaging, detectMineruExecutable, mineru4Environment, mineruInvocation, mineruPython, mineruPythonEnvironment };

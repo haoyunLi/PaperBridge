@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 
 function mineruPaths(toolsRoot) {
@@ -12,6 +13,31 @@ function mineruPaths(toolsRoot) {
     retired: path.join(root, 'mineru.retired'),
     legacyBackup: path.join(root, 'mineru.backup')
   };
+}
+
+function openMineruBuildCache(toolsRoot, temporary = os.tmpdir(), localAppData = process.env.LOCALAPPDATA) {
+  const directory = path.resolve(toolsRoot, 'cache');
+  const original = { directory };
+  // uv's source builds can add more than 100 characters below the cache directory.
+  if (process.platform !== 'win32' || directory.length + 128 < 260) return original;
+  fs.mkdirSync(directory, { recursive: true });
+  const roots = [temporary, localAppData && path.join(localAppData, 'Temp')]
+    .filter(root => root && path.isAbsolute(root)).sort((a, b) => a.length - b.length);
+  for (const root of new Set(roots)) {
+    if (path.join(root, 'pb-uv-XXXXXX', 'c').length >= directory.length) continue;
+    let parent;
+    try {
+      fs.mkdirSync(root, { recursive: true });
+      parent = fs.mkdtempSync(path.join(root, 'pb-uv-'));
+      const link = path.join(parent, 'c');
+      fs.symlinkSync(directory, link, 'junction');
+      // The packages stay on the configured tools volume for cancellation and retry.
+      return { directory: link, close() { fs.unlinkSync(link); fs.rmdirSync(parent); } };
+    } catch {
+      if (parent) try { fs.rmdirSync(parent); } catch { /* Only remove our empty temporary directory. */ }
+    }
+  }
+  return original;
 }
 
 function setupOwners(root) {
@@ -79,5 +105,5 @@ function commitMineruActivation({ rollback, retired }) {
   fs.renameSync(rollback, retired);
 }
 
-module.exports = { mineruPaths, claimMineruSetup, managedMineruAvailable, recoverMineru, rollbackMineru,
+module.exports = { mineruPaths, openMineruBuildCache, claimMineruSetup, managedMineruAvailable, recoverMineru, rollbackMineru,
   beginMineruActivation, commitMineruActivation, removeEnvironment };

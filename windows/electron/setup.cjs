@@ -11,8 +11,8 @@ const { isMineruReady } = require('./mineru-readiness.mjs');
 const { missingOllamaModels, readOllamaModelList } = require('./ollama-models.mjs');
 const { ollamaPath, ollamaLaunch, localServerEndpoint } = require('./ollama-installation.cjs');
 const { graphicsStatus, mineruRuntime } = require('./hardware.cjs');
-const { detectMineruExecutable, mineru4Environment } = require('./mineru-discovery.cjs');
-const { mineruPaths, claimMineruSetup, recoverMineru, rollbackMineru, beginMineruActivation,
+const { detectMineruExecutable, mineru4Environment, mineruPythonEnvironment } = require('./mineru-discovery.cjs');
+const { mineruPaths, openMineruBuildCache, claimMineruSetup, recoverMineru, rollbackMineru, beginMineruActivation,
   commitMineruActivation, removeEnvironment } = require('./mineru-installation.cjs');
 
 const exec = promisify(execFile);
@@ -329,7 +329,6 @@ class SetupManager {
 
   async installMineruEnvironment(paths, gpu, useOnnx, backend) {
     const { final, staging, retired, legacyBackup } = paths;
-    const environment = { ...(useOnnx ? mineru4Environment(this.toolsRoot, backend) : process.env), UV_PYTHON_INSTALL_DIR: path.join(this.toolsRoot, 'python'), UV_CACHE_DIR: path.join(this.toolsRoot, 'cache'), UV_NO_PROGRESS: '1', UV_HTTP_TIMEOUT: '600' };
     const versionArgs = useOnnx ? ['version', '--json'] : ['--version'];
     recoverMineru(paths);
     if (fs.existsSync(legacyBackup)) {
@@ -349,6 +348,11 @@ class SetupManager {
     }
     removeEnvironment(staging);
     const uv = await this.installUV();
+    const cache = openMineruBuildCache(this.toolsRoot);
+    const environment = { ...(useOnnx ? mineru4Environment(this.toolsRoot, backend) : process.env),
+      UV_PYTHON_INSTALL_DIR: path.join(this.toolsRoot, 'python'), UV_CACHE_DIR: cache.directory, UV_NO_PROGRESS: '1', UV_HTTP_TIMEOUT: '600' };
+    // Installed package files must outlive the temporary build-cache junction.
+    if (cache.close && environment.UV_LINK_MODE === 'symlink') environment.UV_LINK_MODE = 'copy';
     try {
       let managedPython = managedPythonPath(this.toolsRoot);
       if (!managedPython) {
@@ -378,8 +382,9 @@ class SetupManager {
       const requirement = useOnnx ? `mineru==${MINERU_ONNX_VERSION}` : `mineru[all]==${MINERU_VERSION}`;
       await this.run(uv, ['pip', 'install', '--python', python, requirement], 'mineru', 'Installing MinerU and its parsing components…', { env: environment });
       const stagedExe = path.join(staging, 'Scripts', 'mineru.exe');
-      await this.run(stagedExe, versionArgs, 'mineru', 'Verifying the MinerU command…', { env: environment });
-      if (useOnnx) await this.run(path.join(staging, 'Scripts', 'mineru-kit.exe'), ['parse', '--help'], 'mineru', 'Verifying the local ONNX parser…', { env: environment });
+      const stagedEnvironment = mineruPythonEnvironment(stagedExe, environment);
+      await this.run(stagedExe, versionArgs, 'mineru', 'Verifying the MinerU command…', { env: stagedEnvironment });
+      if (useOnnx) await this.run(path.join(staging, 'Scripts', 'mineru-kit.exe'), ['parse', '--help'], 'mineru', 'Verifying the local ONNX parser…', { env: stagedEnvironment });
       cancelled(this.controller.signal);
       this.send('mineru', 'Activating the verified MinerU environment…');
       beginMineruActivation(paths);
@@ -388,8 +393,9 @@ class SetupManager {
       let runtime;
       try {
         await activateStagedMineru(staging, final, this.controller.signal);
-        await this.run(executable, versionArgs, 'mineru', 'Checking the active MinerU installation…', { env: environment });
-        if (kitExecutable) await this.run(kitExecutable, ['parse', '--help'], 'mineru', 'Checking the active ONNX parser…', { env: environment });
+        const activeEnvironment = mineruPythonEnvironment(executable, environment);
+        await this.run(executable, versionArgs, 'mineru', 'Checking the active MinerU installation…', { env: activeEnvironment });
+        if (kitExecutable) await this.run(kitExecutable, ['parse', '--help'], 'mineru', 'Checking the active ONNX parser…', { env: activeEnvironment });
         this.send('mineru', 'Checking the active MinerU runtime and graphics backend…');
         runtime = await this.checkMineruRuntime(executable, kitExecutable, backend);
         cancelled(this.controller.signal);
@@ -407,7 +413,7 @@ class SetupManager {
       if (fs.existsSync(downloader)) {
         const args = useOnnx ? ['models', 'download', '--tier', 'basic', '--small-backend', 'onnx', '--source', 'auto']
           : ['--source', 'auto', '--model_type', 'pipeline'];
-        try { await this.run(downloader, args, 'models', 'Preloading MinerU parsing models; this can take several GB…', { env: environment }); }
+        try { await this.run(downloader, args, 'models', 'Preloading MinerU parsing models; this can take several GB…', { env: mineruPythonEnvironment(downloader, environment) }); }
         catch {
           warnings.push(this.controller.signal.aborted
             ? 'MinerU is installed. Model preloading was cancelled and will retry when a PDF is parsed.'
@@ -415,7 +421,11 @@ class SetupManager {
         }
       }
       return { executable, runtime, onnx: useOnnx, warning: warnings.join(' ') };
-    } finally { removeEnvironment(staging); }
+    } finally {
+      try { removeEnvironment(staging); } finally {
+        try { cache.close?.(); } catch (error) { console.warn('Could not remove the temporary MinerU cache link:', error.message); }
+      }
+    }
   }
 
   async install(config) {

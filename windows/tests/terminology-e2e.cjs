@@ -51,9 +51,10 @@ async function run() {
     if (request.url !== '/api/generate') { response.statusCode = 404; return response.end('{}'); }
     let body = '';
     for await (const chunk of request) body += chunk;
-    const { prompt } = JSON.parse(body);
+    const { prompt, system } = JSON.parse(body);
     prompts.push(prompt);
-    const answer = prompt.startsWith('Translate exactly and only') ? 'self-attention' : '此处使用自注意力。';
+    const lookup = system.startsWith('You are a precise academic selection translator.');
+    const answer = lookup ? 'self-attention' : '此处使用自注意力。';
     response.end(JSON.stringify({ response: answer, done: true }));
   });
   // Some test hosts allocate ephemeral ports from a range containing 10080.
@@ -148,6 +149,7 @@ async function run() {
     await selectText(page, '#block-1 .translation-text', '自注意力');
     await page.locator('.inspector').getByRole('button', { name: 'Translate', exact: true }).click();
     await page.getByText('Selection translated.', { exact: true }).waitFor();
+    assert.equal(await page.locator('.inspector-result.translate p').innerText(), 'self-attention');
     assert.deepEqual(dictionary(prompts[1]), [{ source: '自注意力', translation: 'self-attention' }]);
     mark('translate the full paper with forward terminology');
     await openWorkspaceView(page, 'Full Translation');

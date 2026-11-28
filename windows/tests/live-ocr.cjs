@@ -123,6 +123,8 @@ async function run() {
     if (onboarding) await page.getByRole('button', { name: 'Finish & Open PDF', exact: true }).click();
     else await page.getByRole('button', { name: 'Open PDF' }).first().click();
     await page.waitForFunction(() => /Extracted \d+ blocks|MinerU failed:|No selectable text found/.test(document.body.innerText), null, { timeout: 600000 });
+    const fallback = (await page.locator('body').innerText()).match(/MinerU failed:[\s\S]*?(?=Using the original PDF|$)/);
+    if (fallback) throw new Error(fallback[0].slice(-1800));
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
     const readerText = (await page.locator('.block').allInnerTexts()).join('\n');
     const ocrBlock = page.locator('.reader-list .block').filter({ hasText: passage });

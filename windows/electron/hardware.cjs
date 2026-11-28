@@ -2,7 +2,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const path = require('node:path');
 const os = require('node:os');
-const { detectMineruExecutable, mineru4Environment, mineruPython } = require('./mineru-discovery.cjs');
+const { detectMineruExecutable, mineru4Environment, mineruPython, mineruPythonEnvironment } = require('./mineru-discovery.cjs');
 const { modelStorageSpace } = require('./ollama-installation.cjs');
 const run = promisify(execFile);
 
@@ -136,7 +136,7 @@ async function mineruRuntime(executable, toolsRoot, { found, signal, backend = '
     try {
       const inspect = async mode => {
         const { stdout } = await run(detected.kitExecutable, ['hardware', 'info', '--json'], {
-          timeout: 30000, windowsHide: true, signal, env: mineru4Environment(toolsRoot, mode)
+          timeout: 30000, windowsHide: true, signal, env: mineru4Environment(toolsRoot, mode, detected.kitExecutable)
         });
         return JSON.parse(stdout).runtimes?.find(runtime => runtime.name === 'onnx');
       };
@@ -178,7 +178,7 @@ else:
         report_failure("MinerU PyTorch could not run its CPU operation: " + str(error))
 print(json.dumps({"torch": torch.__version__, "cuda": ready, "devices": devices, "reason": reason}))
 `;
-    const { stdout } = await run(python, ['-c', script], { timeout: 30000, windowsHide: true, signal });
+    const { stdout } = await run(python, ['-c', script], { timeout: 30000, windowsHide: true, signal, env: mineruPythonEnvironment(python) });
     const runtime = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
     if (runtime.checked === false) return runtime;
     // Some drivers enumerate a CUDA device that cannot execute kernels from this PyTorch build.

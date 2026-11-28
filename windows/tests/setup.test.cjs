@@ -339,6 +339,28 @@ test('cancelling during status detection does not report setup as done', async (
   assert.deepEqual(events.map(event => event.phase), ['detect', 'cancelled']);
 });
 
+test('long Windows Python builds use a short junction to the original package cache', { skip: process.platform !== 'win32' }, t => {
+  const { openMineruBuildCache } = require('../electron/mineru-installation.cjs');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-cache-test-'));
+  t.after(() => {
+    assert.equal(path.dirname(temp), path.resolve(os.tmpdir()));
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+  const tools = path.join(temp, 'long profile and tool directory '.repeat(5).trimEnd());
+  const normal = openMineruBuildCache(temp, temp, null);
+  assert.equal(normal.directory, path.join(temp, 'cache'));
+  assert.equal(normal.close, undefined);
+  const cache = openMineruBuildCache(tools, path.join(tools, 'temp'), temp);
+  const original = path.join(tools, 'cache');
+  assert.ok(cache.directory.length < original.length);
+  assert.ok(fs.lstatSync(cache.directory).isSymbolicLink());
+  try {
+    fs.writeFileSync(path.join(cache.directory, 'wheel-check'), 'keep this package');
+  } finally { cache.close(); }
+  assert.equal(fs.existsSync(cache.directory), false);
+  assert.equal(fs.readFileSync(path.join(original, 'wheel-check'), 'utf8'), 'keep this package');
+});
+
 function managedInstallFixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paperbridge-mineru-test-'));
   t.after(() => {
