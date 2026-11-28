@@ -88,11 +88,43 @@ struct CompareLocalTranslation {
     }
 
     @MainActor
+    static func compareParagraphReuse(_ model: PaperReaderViewModel, outputURL: URL) async throws {
+        let text = "Researchers used an analytical balance to measure the mass of the dried sample. The result was twelve grams."
+        model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
+            cleanedText: text, paragraphs: [text], excludedReferenceParagraphs: [], referenceSectionTitle: nil))
+        model.settings = AppSettings()
+        model.settings.ollamaBaseURL = "http://127.0.0.1:11491"
+        var results: [[String: String]] = []
+        for action in ["first", "repeat", "save term", "remove term"] {
+            if action == "save term" {
+                let range = (text as NSString).range(of: "mass")
+                model.captureTextSelection(ReaderTextSelection(paragraphID: 1, side: .original, text: "mass",
+                    context: text, rangeLocation: range.location, rangeLength: range.length))
+                guard model.saveSelectedTerm(translation: "质量") else { throw CocoaError(.fileWriteUnknown) }
+            } else if action == "remove term" {
+                guard let term = model.glossary.first else { throw CocoaError(.fileReadUnknown) }
+                model.removeTerm(term)
+            }
+            model.retryTranslation(for: 1)
+            try await waitForTranslation(model)
+            guard let block = model.paragraphResults.first, block.status == .ok, !block.translation.isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            results.append(["action": action, "translation": block.translation])
+        }
+        try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted]).write(to: outputURL, options: .atomic)
+    }
+
+    @MainActor
     static func main() async throws {
         let arguments = CommandLine.arguments
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
+        if arguments.count == 3 && arguments[1] == "--paragraph-reuse" {
+            try await compareParagraphReuse(model, outputURL: URL(fileURLWithPath: arguments[2]))
+            return
+        }
         if arguments.count == 4 && ["--selection-terms", "--selection-terms-reverse"].contains(arguments[1]) {
             try await compareSelectedWords(model, sourceURL: URL(fileURLWithPath: arguments[2]),
                 outputURL: URL(fileURLWithPath: arguments[3]), reverse: arguments[1] == "--selection-terms-reverse")
