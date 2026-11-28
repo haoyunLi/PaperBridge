@@ -270,6 +270,8 @@ Mac 证据：[段落编辑](../PaperBridge/PaperReaderViewModel.swift#L1182)、[
 
 Mac 证据：[bundle 导出](../PaperBridge/Services/MarkdownBundleExporter.swift)、[首次引导](../PaperBridge/Views/OnboardingView.swift)、[模型目录](../PaperBridge/Models.swift)、[设置中的独立安装入口](../PaperBridge/Views/SettingsView.swift)、[安装器](../PaperBridge/Services/LocalToolInstaller.swift)、[菜单](../PaperBridge/PaperBridgeApp.swift#L62)、[更新](../PaperBridge/Services/AppUpdateController.swift)。Windows 证据：[导出与引导入口](src/main.jsx)、[六步引导](src/Onboarding.jsx)、[六分页设置](src/SettingsPanel.jsx)、[设置推荐模型](src/SettingsModels.jsx)、[模型目录](src/modelCatalog.mjs)、[组件安装 UI](src/SetupPanel.jsx)、[统一 MinerU 发现](electron/mineru-discovery.cjs)、[安装逻辑](electron/setup.cjs)、[更新缓存](electron/updates.cjs)、[菜单状态](electron/menu-state.cjs)、[原生菜单](electron/main.cjs)、[设置模型回归](tests/settings-models-e2e.cjs)、[MinerU 检测回归](tests/mineru-detect-e2e.cjs)、[更新重启回归](tests/update-restart-e2e.cjs)、[真实安装器闭环](tests/installer-e2e.cjs)、[构建](package.json)。
 
+在 0.2.158 与 0.2.159 的托管 Windows 回归中，笔记保存失败的提示改变了更新按钮的位置。鼠标在提示区按下，在「Restart in updated portable」上松开，点击落在提示区，更新操作没有启动。发布流程因此未推广这两个版本。0.2.160 将更新按钮放在固定标题下，将变化的文件消息放到按钮下方。用同一台类型的托管 Windows 重测，保存失败时阅读器保留笔记和窗口，恢复写入后可以继续更新。[修复前的输入事件](https://github.com/haoyunLi/PaperBridge/actions/runs/46160777536) · [修复后的独立验证](https://github.com/haoyunLi/PaperBridge/actions/runs/46161296501)
+
 ## Windows 特有的硬件映射
 
 Windows x64 的 MinerU 4.1 走 ONNX DirectML 或 CPU。具备适配驱动的 NVIDIA 新安装仍可使用 MinerU 3.4.5 和 `cu126`/`cu128` PyTorch CUDA。Settings 分开报告 MinerU Auto 选择与 Ollama `/api/ps` 的显存使用。RX 7800 XT 的实际解析日志已确认版面分析、文字识别使用 DirectML，翻译模型通过 ROCm 完整驻留显存。模型建议会排除 Windows 标记故障或停用的适配器。双 AMD 真机上分别识别出 16 GiB 和 512 MiB，建议使用 12B。NVIDIA CUDA 仍待真机验收。
