@@ -20,11 +20,12 @@ import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnc
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
 import { blockMarkdown, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
-import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, includesUnselectedPercentage, explainPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
+import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, includesUnselectedPercentage, explainPrompt, paragraphExplanationPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
 import { libraryLabel, referenceBlockIds, sectionRanges, overviewSectionIds, translationRangeIds, qualityIssues, summaryNeedsTextRefresh, markdownSummaryTextVersion, legacySummaryTextNotice, staleSummaryNotice, summarySourceBlocks, summarySourceBatches, validatedSummaryQuote, summaryQuoteMatch, parseSummaryClaims, summarySourceCandidates, claimsMarkdown, revalidateSummaryClaims, remapSummaryEvidence, reflowBlock, mergeBlocks, editedParagraphs } from './paper.mjs';
 import { analysisSourceText, anchorText, locateMineruPages, mineruPageMapVersion, protectStructuredMarkdown, pythonImportBeforeListing, readableMineruBlocks, restoreStructuredTranslations, usesSharedMarkdown, withSharedMarkdownTranslation } from './academicMarkdown.mjs';
 import { PARSER_SETTING_KEYS, TASK_SETTING_KEYS, snapshotPaperSettings, restorePaperSettings } from './paperSettings.mjs';
 import { referenceCoverageVersion, reviewSavedReferenceCoverage } from './references.mjs';
+import { compareExplanationMeasurements } from './explanationMeasurements.mjs';
 import { switchOutputSettings, switchReadingSource, migrateExplanations, cachedExplanation, explanationKey } from './outputCache.mjs';
 import { createUndoEntry, applyUndoEntry, recordUndoEntry, remainingUndoEntries, remapPositionAfterStructureChange } from './paperUndo.mjs';
 import { markdownDocuments, markdownExportName } from './exportDocuments.mjs';
@@ -1309,6 +1310,7 @@ function ParagraphExplanation({ paper, activeBlock, language, setLanguage, resul
     <small>PARAGRAPH EXPLANATION</small>
     <div className="explanation-source">Choose a paragraph’s lightbulb button to explain the full paragraph.</div>
   </div>;
+  const comparison = result?.output ? compareExplanationMeasurements(result.source, result.output) : null;
   return <div className="inspector-section paragraph-explanation">
     <small>{block.heading ? 'HEADING EXPLANATION' : 'FULL PARAGRAPH EXPLANATION'} · BLOCK {block.id}</small>
     <select aria-label="Explanation language" value={language} onChange={event => setLanguage(event.target.value)}>
@@ -1316,7 +1318,14 @@ function ParagraphExplanation({ paper, activeBlock, language, setLanguage, resul
     </select>
     <div className="explanation-source">{paragraphPreview(block.text)}</div>
     <button className="inspector-link" disabled={!!busy} onClick={() => onExplain(block.id)}>{block.heading ? 'Explain heading' : 'Explain full paragraph'}</button>
-    {result?.id === block.id && <div className="explanation-result"><strong>{result.language || language}</strong><p>{result.output}</p></div>}
+    {result?.id === block.id && <div className="explanation-result"><strong>{result.language || language}</strong><p>{result.output}</p>
+      {comparison && <details className="explanation-measurements">
+        <summary>Compare measurements with the source</summary>
+        {comparison.missing.length > 0 && <p>In the source: {comparison.missing.join(' · ')}</p>}
+        {comparison.added.length > 0 && <p>In the explanation: {comparison.added.join(' · ')}</p>}
+      </details>}
+      <button className="inspector-link" disabled={!!busy} onClick={() => onExplain(block.id, { force: true })}>Generate new explanation</button>
+    </div>}
   </div>;
 }
 
@@ -3272,17 +3281,22 @@ function App() {
     setQuickTermOpen(false); setTermDraft(''); setSelectionLookup({ status: '', error: '' });
     selectParagraph(id); setFocus(false); setInspector(true);
   }
-  async function explainBlock(id) {
-    const block = paperRef.current?.blocks.find(item => item.id === id);
+  async function explainBlock(id, { force = false } = {}) {
+    const current = paperRef.current;
+    const block = current?.blocks.find(item => item.id === id);
     if (!block || busy || taskRef.current) return;
+    const config = settingsRef.current;
+    if (!force && cachedExplanation(current, id, explanationLanguage, config)?.output?.trim()) {
+      setError(''); setStatus(`Using the saved explanation for block ${id}.`);
+      return;
+    }
     const token = startTask(`Explaining block ${id}…`);
     try {
-      const config = settingsRef.current;
       if (!await prepareTaskAI(config, ['explanation'], token)) return;
       const source = analysisSourceText(block);
-      const output = await generate(activeAIModel(config, 'explanation'), explainPrompt(source, source, explanationLanguage), 'Explain this whole academic paragraph accurately and simply.', token);
+      const output = await generate(activeAIModel(config, 'explanation'), paragraphExplanationPrompt(source, explanationLanguage), 'Explain this whole academic paragraph accurately and simply.', token);
       if (!token.cancelled) {
-        const settingsKey = explanationKey(id, explanationLanguage, settings);
+        const settingsKey = explanationKey(id, explanationLanguage, config);
         const result = { id, language: explanationLanguage, source, output, settingsKey };
         commitPaper(current => ({ ...current, paragraphExplanations: { ...current.paragraphExplanations, [settingsKey]: result } }));
         setInspector(true);

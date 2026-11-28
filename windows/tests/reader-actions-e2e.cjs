@@ -95,7 +95,7 @@ async function run() {
     'This sentence explains the observations and states the limits of the controlled experiment. '.repeat(18);
   const repeatedNote = { id: 'second-repeat', text: 'repeat', offset: continued.lastIndexOf('repeat'), body: 'Keep the second occurrence.', kind: 'source' };
   const originalBlocks = [
-    { id: 1, text: 'Target paragraph reports a careful experiment with reproducible evidence.', translation: 'Saved first translation.', status: 'ok' },
+    { id: 1, text: 'Target paragraph reports a careful experiment at 300 K with reproducible evidence.', translation: 'Saved first translation.', status: 'ok' },
     { id: 2, text: 'Results', heading: true, translation: '结果', status: 'ok' },
     { id: 3, text: 'Pending Heading With Enough Words To Wrap Beside Its Translation And Menu Actions', heading: true },
     { id: 4, text: 'Unrelated paragraph reports 3-', translation: 'Untouched reviewed translation.', status: 'ok' },
@@ -305,7 +305,22 @@ async function run() {
     await page.locator('.paragraph-explanation').getByText('Explanation of the selected full paragraph.', { exact: true }).waitFor();
     assert.equal(await page.locator('.explanation-result > strong').innerText(), await page.getByLabel('Explanation language').inputValue());
     assert.equal(requests.length, beforeExplain + 1);
-    assert.match(requests.at(-1).prompt, /Target paragraph reports/);
+    const explanationPrompt = requests.at(-1).prompt;
+    assert.equal(explanationPrompt.split(originalBlocks[0].text).length - 1, 1, 'Send the complete paragraph once.');
+    assert.match(explanationPrompt, /original unit symbol/);
+    const panel = page.locator('.paragraph-explanation');
+    await panel.getByText('Compare measurements with the source', { exact: true }).click();
+    await panel.getByText('In the source: 300 K', { exact: true }).waitFor();
+    const explainAgain = panel.getByRole('button', { name: 'Explain full paragraph', exact: true });
+    await explainAgain.click();
+    await frames();
+    assert.equal(requests.length, beforeExplain + 1, 'A repeated explanation should open its saved result.');
+    await panel.getByRole('button', { name: 'Generate new explanation', exact: true }).click();
+    await waitFor(() => requests.length === beforeExplain + 2, 'explicit new explanation');
+    await page.waitForFunction(() => !document.querySelector('.paragraph-explanation button')?.disabled);
+    await explainAgain.click();
+    await frames();
+    assert.equal(requests.length, beforeExplain + 2);
 
     stage('cancel stale selection lookup');
     mode = 'hold';

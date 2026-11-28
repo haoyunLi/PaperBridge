@@ -189,6 +189,9 @@
   font-size: 13px;
 }
 .explanation-result > strong { font-size: 13px; }
+.explanation-measurements { margin: 8px 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.explanation-measurements summary { cursor: pointer; }
+.explanation-measurements p { margin: 4px 0; }
 .paragraph-explanation select{width:100%;border:1px solid #bfc6cd;border-radius:6px;padding:6px;background:#fff}
 .paragraph-explanation p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 .inspector-section .inspector-selection-quote{padding:12px;border:0;border-radius:9px;background:#dce9ff;font-size:15px}

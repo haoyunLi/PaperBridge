@@ -15,10 +15,14 @@ async function run() {
   fs.writeFileSync(settingsFile, JSON.stringify({ ...defaults, autoCheckUpdates: false,
     onboardingCompletedVersion: 1, ollamaBaseURL: 'http://127.0.0.1:9' }));
   const executablePath = process.env.PAPERBRIDGE_TEST_EXECUTABLE;
-  const launch = (portable = false) => electron.launch({ ...(executablePath && { executablePath }),
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + path.join(workspace, 'profile')], cwd: root,
-    env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace,
-      PORTABLE_EXECUTABLE_FILE: portable ? path.join(workspace, 'PaperBridge Portable.exe') : '' }, timeout: 30000 });
+  const launch = async (portable = false) => {
+    const instance = await electron.launch({ ...(executablePath && { executablePath }),
+      args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + path.join(workspace, 'profile')], cwd: root,
+      env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace,
+        PORTABLE_EXECUTABLE_FILE: portable ? path.join(workspace, 'PaperBridge Portable.exe') : '' }, timeout: 30000 });
+    instance.context().setDefaultTimeout(25000);
+    return instance;
+  };
   let app;
   const expectRevealed = async (readPath, expected) => {
     const deadline = Date.now() + 10000;
@@ -31,6 +35,7 @@ async function run() {
     assert.equal(actual, expected, 'File Explorer received the reverified download');
   };
   try {
+    console.log('Checking a Windows release from the native menu.');
     app = await launch();
     let page = await app.firstWindow();
     await page.locator('.welcome').waitFor({ timeout: 20000 });
@@ -146,7 +151,7 @@ async function run() {
         item.getReceivedBytes = () => Buffer.byteLength(bytes);
         item.setSavePath = file => { item.destination = file; };
         partition.emit('will-download', { preventDefault() { throw new Error('Unexpected fixture URL'); } }, item);
-        if (global.__holdUpdateTransfer) { global.__transferStarted(); return; }
+        if (global.__holdUpdateTransfer) { global.__transferStarted = true; return; }
         setImmediate(() => {
           process.getBuiltinModule('node:fs').writeFileSync(item.destination, bytes);
           item.emit('updated');
@@ -158,6 +163,7 @@ async function run() {
     await provideDownload(app);
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();
+    console.log('Checking portable discovery, transfer cancellation and download verification.');
     const background = page.getByLabel('Download new Windows releases in the background');
     assert.equal(await background.isChecked(), false);
     await page.getByRole('button', { name: 'Check now', exact: true }).click();
@@ -166,12 +172,16 @@ async function run() {
     const updateSettings = page.getByRole('dialog');
     await app.evaluate(() => {
       global.__holdUpdateTransfer = true;
-      global.__waitingForTransfer = new Promise(resolve => { global.__transferStarted = resolve; });
+      global.__transferStarted = false;
     });
     await updateSettings.getByRole('button', { name: 'Download portable update' }).click();
     const cancelDownload = updateSettings.getByRole('button', { name: 'Cancel download', exact: true });
     await cancelDownload.waitFor();
-    await app.evaluate(() => global.__waitingForTransfer);
+    const transferDeadline = Date.now() + 15000;
+    while (!await app.evaluate(() => global.__transferStarted)) {
+      if (Date.now() >= transferDeadline) throw Error('The pending portable download did not reach the test transport.');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     assert.equal(await page.evaluate(() => window.paperBridge.cancelUpdateDownload('windows-v99.0.0')), false);
     await cancelDownload.focus();
     await page.keyboard.press('Enter');
@@ -228,6 +238,7 @@ async function run() {
     await assert.rejects(page.evaluate(tag => window.paperBridge.openUpdateInstaller(tag), identity.tag), /installed reader/);
     await provideDownload(app);
     await restartedDownload.getByRole('button', { name: 'Download portable update' }).click();
+    console.log('Checking restart, Windows cancellation and the saved reading workspace.');
     const portableAction = restartedDownload.getByRole('button', { name: 'Restart in updated portable', exact: true });
     await portableAction.waitFor();
     assert.equal(await restartedDownload.getByRole('button', { name: 'Open installer', exact: true }).count(), 0);
@@ -441,6 +452,7 @@ async function run() {
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();
     await page.getByRole('button', { name: 'Check now', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Download installer', exact: true }).click();
+    console.log('Checking scheduled installer handoff after relaunch.');
     const scheduleAfterRestart = page.getByRole('checkbox', { name: /Setup when I close/ });
     assert.equal(await scheduleAfterRestart.isChecked(), false);
     await scheduleAfterRestart.check();
@@ -452,7 +464,14 @@ async function run() {
     assert.equal(fs.readFileSync(receipt, 'utf8'), installer);
     assert.ok(store.paper(paperId).blocks[1].notes.some(note => note.body === noteText));
     console.log('Verified update downloads, installer handoff now or on close, offline restart, per-version skipping and explicit rediscovery passed.');
-  } finally { await app?.close(); }
+  } finally {
+    if (app) {
+      // A failed handoff assertion can leave the fixture waiting for a simulated shell response.
+      const child = app.process();
+      const stop = setTimeout(() => child.kill(), 5000);
+      try { await app.close(); } finally { clearTimeout(stop); }
+    }
+  }
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

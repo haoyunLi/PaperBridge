@@ -115,6 +115,14 @@ async function run() {
     await repeatBlock.locator('.translation-text.done').filter({ hasText: '在线测试译文' }).waitFor();
     await translateParagraph();
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2, 'the same successful paragraph must not send a duplicate online request');
+    const explainBlock = repeatBlock.getByRole('button', { name: 'Explain full paragraph', exact: true });
+    const explanation = page.locator('.paragraph-explanation');
+    const explain = explanation.getByRole('button', { name: 'Explain full paragraph', exact: true });
+    await explainBlock.click();
+    await explain.click();
+    await explanation.getByText('在线测试译文', { exact: true }).waitFor();
+    await explain.click();
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 3, 'A saved paragraph explanation must not submit the same text again.');
 
     await app.evaluate(({ ipcMain }) => {
       globalThis.__paperBridgeOpenAIRequests = [];
@@ -173,6 +181,11 @@ async function run() {
     await selectFirstSentence();
     await inspector.getByText('在线选区缓存译文', { exact: true }).waitFor();
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1, 'Reselecting a cached online result must not send text while consent is paused');
+    await explainBlock.click();
+    await explain.click();
+    await explanation.getByText('在线测试译文', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0, 'Opening a saved explanation works without renewing cloud consent.');
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1);
 
     // A provider-wide authorization/quota/model failure is not a paragraph
     // error: the batch must stop after one request instead of repeating it.

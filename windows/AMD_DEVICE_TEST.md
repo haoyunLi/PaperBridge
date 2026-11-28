@@ -1,5 +1,21 @@
 # Windows AMD 真机回归
 
+## 用原文核对段落解释
+
+原生 Mac 1.10.0 在同一个段落依次用英文解释、重复解释、改用简体中文、切回英文，真实 4B 模型共收到两次请求。Windows 0.2.158 仅前两次点击就发出两次请求。0.2.159 用原文、解释语言、服务和模型确定能否复用；单独的「Generate new explanation」可以重新生成。对已保存的在线解释，关闭本次云端授权后仍可查看。[Mac 操作与模型计数](https://github.com/haoyunLi/PaperBridge/actions/runs/46157540435) · [段落操作回归](tests/reader-actions-e2e.cjs) · [在线权限回归](tests/openai-settings-e2e.cjs)
+
+电压例句的原文写作 300 K、1.25 V 和 p = 0.08。较早的 Windows 4B 中文解释写成「300 摄氏度」，原生 Mac 4B 写作「300 度」。这两处错误都来自解释，单独的翻译动作保留了开尔文。Windows 的段落解释现只提交一次原文，并要求保留单位符号。对 300 mK 预处理、25 °C 测量的第二个例句，本地 4B 曾省略测量温度，甚至把「电阻未改变」说成「电阻为 0 Ω」。阅读器会把识别到的两侧量值差异列在可展开的「Compare measurements with the source」下。这个比较覆盖常见单位及部分中英文名称，不能判断整段推理是否正确。[量值比较回归](tests/explanation-measurements.test.cjs) · [本机操作脚本](tests/live-paragraph-explanation.cjs)
+
+## 同机独显、核显和 CPU
+
+在 Ryzen 7 7800X3D 主机上，0.2.158 打包版用同一份 TranslateGemma 4B 权重和同一段英文，分别通过默认 RX 7800 XT、仅 CPU、单独启用的 Radeon 核显完成翻译。三次都得到「在 300 K 下，平均电压为 1.25 V。这种差异在统计上不显著 (p = 0.08)。」RX 7800 XT 使用 ROCm。仅允许核显时，Ollama 0.40.16 默认回退到 CPU，模型显存记录为 0。只在另一个临时服务启用集成显卡后，日志明确列出 Vulkan 的 AMD Radeon(TM) Graphics、`type=iGPU` 及 35/35 层已加载。该服务使用共享内存，这块核显的专用显存是 512 MiB。
+
+随后用核显连续翻译三个完整段落并重启阅读器。三个结果均成功恢复，分别保留了每小时记录温度、效率从 12.5% 提高到 14.8% 且未建立因果关系、以及带 p 值的电压结果。可用 `node tests/live-large-model.cjs --installed-4b --vulkan-igpu 1` 复测本机；数字是本机 Vulkan 枚举的设备编号。测试在独立端口启动 Ollama，退出时关闭该实例。用 `--cpu-only` 可在同一台机器核对 CPU 路径。另在 0.2.159 打包版从 Settings → Models 读取实际运行状态，独显显示 GPU 2.7 GiB、核显显示 GPU 2.8 GiB，CPU 路径显示仅 CPU，均恢复了三个段落的译文。[真机回归脚本](tests/live-large-model.cjs) · [Ollama 硬件说明](https://docs.ollama.com/gpu)
+
+## 清除数据后用同一篇论文重译
+
+在 0.2.158 打包版上，用 4B 翻译 emcee 论文第 17 段后再次点普通翻译，模型请求数是 1、0。打开「清除所有保存数据」，归档 PDF 复选框默认未选。清除后原文件和归档副本的 SHA-256 都保持一致。重新导入同一文件、用同一模型和语言再点两次，请求数重新从 1、0 开始。再次清除时勾选归档 PDF，副本移除，原文件仍可读取且 SHA-256 一致。[归档副本清除回归](tests/archive-cleanup-e2e.cjs)
+
 ## 重复翻译同一段
 
 在 RX 7800 XT 上对同一段连续点两次「Translate This Paragraph」。0.2.157 第二次又发送了一次 Ollama 请求；0.2.158 复用成功译文，第二次没有发送模型请求。变更段落模型后重译同一段，会使用新模型。用户也可以从段落菜单选择「Generate New Translation」，主动替换已保存的结果。原生 Mac 1.10.0 在同一句上依次翻译、重复翻译、保存匹配术语后翻译、移除术语后再翻译，四次操作合计发出两次真实 4B 生成请求。本机 Windows 用同一段落和术语逐步计数，分别发送 1、0、1、0 次请求，再点「Generate New Translation」发送 1 次，随后普通重译再次为 0。[Mac 模型请求记录](https://github.com/haoyunLi/PaperBridge/actions/runs/46154884528) · [Windows 段落操作回归](tests/reader-actions-e2e.cjs) · [术语变更回归](tests/terminology-e2e.cjs)

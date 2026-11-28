@@ -21,7 +21,11 @@ async function loopbackPort() {
 async function run() {
   const installed4B = process.argv.includes('--installed-4b');
   const cpuOnly = process.argv.includes('--cpu-only');
-  if (cpuOnly && !installed4B) throw new Error('CPU fallback comparison requires --installed-4b.');
+  const adapterArg = process.argv.indexOf('--vulkan-igpu');
+  const integratedAdapter = adapterArg === -1 ? null : process.argv[adapterArg + 1];
+  if (adapterArg !== -1 && !/^\d+$/.test(integratedAdapter ?? '')) throw new Error('--vulkan-igpu requires a numeric Vulkan adapter index.');
+  if ((cpuOnly || integratedAdapter != null) && !installed4B) throw new Error('Device isolation requires --installed-4b.');
+  if (cpuOnly && integratedAdapter != null) throw new Error('Choose one isolated device per run.');
   const variant = installed4B ? '4b' : process.argv.includes('--temporary-12b') ? '12b' : '27b';
   if (!installed4B) {
     const permission = 'PAPERBRIDGE_TEMPORARY_' + variant.toUpperCase();
@@ -33,7 +37,7 @@ async function run() {
   const artifacts = path.join(root, 'test-artifacts');
   fs.mkdirSync(artifacts, { recursive: true });
   const workspace = fs.mkdtempSync(path.join(artifacts, 'large-model-reader-'));
-  const report = { model, cpuOnly, stages: [], results: [] };
+  const report = { model, cpuOnly, integratedAdapter, stages: [], results: [] };
   const reportFile = path.join(workspace, 'report.json');
   const save = () => fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
   function stage(name) {
@@ -43,14 +47,21 @@ async function run() {
   }
 
   const tempRoot = fs.realpathSync(os.tmpdir());
-  const useExistingServer = installed4B && !cpuOnly;
+  const useExistingServer = installed4B && !cpuOnly && integratedAdapter == null;
   const port = useExistingServer ? 11434 : await loopbackPort();
   const modelStore = installed4B ? null : fs.mkdtempSync(path.join(tempRoot, temporaryPrefix));
   const baseURL = 'http://127.0.0.1:' + port;
-  const log = fs.openSync(path.join(workspace, 'runtime.log'), 'w');
+  const runtimeLog = path.join(workspace, 'runtime.log');
+  const log = fs.openSync(runtimeLog, 'w');
+  const deviceEnvironment = {};
+  if (cpuOnly || integratedAdapter != null) {
+    Object.assign(deviceEnvironment, { CUDA_VISIBLE_DEVICES: '-1', HIP_VISIBLE_DEVICES: '-1', ROCR_VISIBLE_DEVICES: '-1',
+      GGML_VK_VISIBLE_DEVICES: integratedAdapter ?? '-1' });
+    if (integratedAdapter != null) Object.assign(deviceEnvironment, { OLLAMA_VULKAN: '1', OLLAMA_IGPU_ENABLE: '1' });
+  }
   const server = useExistingServer ? null : spawn(process.env.PAPERBRIDGE_OLLAMA_EXE || 'ollama.exe', ['serve'], {
     env: { ...process.env, OLLAMA_HOST: baseURL, ...(modelStore && { OLLAMA_MODELS: modelStore }),
-      ...(cpuOnly && { CUDA_VISIBLE_DEVICES: '-1', HIP_VISIBLE_DEVICES: '-1', ROCR_VISIBLE_DEVICES: '-1', GGML_VK_VISIBLE_DEVICES: '-1' }) },
+      ...deviceEnvironment },
     windowsHide: true, stdio: ['ignore', log, log]
   });
   fs.closeSync(log);
@@ -142,6 +153,20 @@ async function run() {
         [/300\s*(?:K|开尔文|开)/i, /1\.25\s*(?:V|伏特|伏)/i, /0\.08/, /不|无|未|没有/]
       ];
       for (const detail of expected[index]) assert.match(translation, detail);
+    }
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Models', exact: true }).click();
+    const memory = page.getByLabel('Ollama model memory').getByText(model + ' ·', { exact: false });
+    await memory.waitFor({ timeout: 20000 });
+    report.readerMemory = await memory.innerText();
+    assert.match(report.readerMemory, cpuOnly ? /CPU memory only/ : /in GPU memory/);
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    if (integratedAdapter != null) {
+      const lines = fs.readFileSync(runtimeLog, 'utf8').split(/\r?\n/);
+      const device = lines.find(line => line.includes('inference compute') && line.includes('library=Vulkan') && line.includes('type=iGPU'));
+      const offload = lines.find(line => /offloaded [1-9]\d*\/\d+ layers to GPU/.test(line));
+      assert.ok(device && offload, 'Ollama must report a physical integrated Vulkan device and layers loaded on it.');
+      report.deviceEvidence = { device, offload };
     }
     await app.close(); app = await launch(); page = await app.firstWindow();
     await openWorkspaceView(page, 'Reader');
