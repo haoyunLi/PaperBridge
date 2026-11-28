@@ -4392,6 +4392,15 @@ function App() {
       </div>}
       </header>
       {(error || closeFailure || setupWaitMessage || showUpdateBanner || busy || paper) && <div className="workspace-status-rail" aria-live="polite">
+        {showUpdateBanner && <div className="update-banner" role="status">
+          <strong className="update-title">{updateInfo.stale ? `Previously found PaperBridge for Windows ${updateInfo.latestVersion}` : `PaperBridge for Windows ${updateInfo.latestVersion} is available`}</strong>
+          {updateActionAvailable && <button className="button blue" disabled={Boolean(busy || usingUpdate)} onClick={restartPortable || finishUpdateDownload}>{restartPortable ? 'Restart in updated portable' : updateActionLabel}</button>}
+          {updateButtonLabel && <button className={updateActionAvailable || filePhase === 'downloading' ? 'button outline' : 'button blue'} onClick={downloadUpdate}>{updateButtonLabel}</button>}
+          <button className="button outline" onClick={openUpdateRelease}>View release</button>
+          <button className="button ghost" onClick={() => { sidebarToggleRef.current?.focus({ preventScroll: true }); setDeferredUpdateTag(updateInfo.tag); }}>Later</button>
+          <button className="button ghost" disabled={usingUpdate} onClick={skipUpdate}>Skip this version</button>
+          {fileMessage && <div className="update-message" role="status">{fileMessage}</div>}
+        </div>}
         {!modal && setupWaitMessage && <p role="status">{setupWaitMessage}</p>}
         {!modal && closeFailure && <Notice tone="error" onClose={() => setCloseFailure('')}>{closeFailure}</Notice>}
         {error && <Notice tone="error" onClose={() => setError('')}>{settings.aiProvider === 'ollama' && (isOllamaMemoryError(error) || isOllamaGenerationConnectionError(error)) ? <>
@@ -4403,14 +4412,6 @@ function App() {
           <details><summary>Ollama details</summary>{error}</details>
         </> : error}</Notice>}
         {libraryPersistenceWarning && modal !== 'library' && <div role="alert"><Notice tone="error" onClose={() => setLibraryPersistenceWarning('')}>{libraryPersistenceWarning}</Notice></div>}
-        {showUpdateBanner && <div className="update-banner" role="status">
-          <div><strong>{updateInfo.stale ? `Previously found PaperBridge for Windows ${updateInfo.latestVersion}` : `PaperBridge for Windows ${updateInfo.latestVersion} is available`}</strong>{fileMessage && <div role="status">{fileMessage}</div>}</div>
-          {updateActionAvailable && <button className="button blue" disabled={Boolean(busy || usingUpdate)} onClick={restartPortable || finishUpdateDownload}>{restartPortable ? 'Restart in updated portable' : updateActionLabel}</button>}
-          {updateButtonLabel && <button className={updateActionAvailable || filePhase === 'downloading' ? 'button outline' : 'button blue'} onClick={downloadUpdate}>{updateButtonLabel}</button>}
-          <button className="button outline" onClick={openUpdateRelease}>View release</button>
-          <button className="button ghost" onClick={() => { sidebarToggleRef.current?.focus({ preventScroll: true }); setDeferredUpdateTag(updateInfo.tag); }}>Later</button>
-          <button className="button ghost" disabled={usingUpdate} onClick={skipUpdate}>Skip this version</button>
-        </div>}
         {busy && <TaskProgress busy={busy} progress={progress} status={status} />}
         {busy && !paper && <button className="button danger" onClick={cancelTask}><Square size={14} /> Stop</button>}
         {canRestorePdfText(paper) && !pendingImport && <div className="notice">

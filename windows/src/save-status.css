@@ -35,6 +35,8 @@
 .workspace-status-rail {
   flex: none;
   max-height: min(42vh, 330px);
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
   overflow: auto;
   padding: 7px 20px 0;
   background: #fffdf8;

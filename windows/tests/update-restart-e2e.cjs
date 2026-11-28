@@ -464,13 +464,16 @@ async function run() {
     assert.equal(fs.readFileSync(receipt, 'utf8'), installer);
     assert.ok(store.paper(paperId).blocks[1].notes.some(note => note.body === noteText));
     console.log('Verified update downloads, installer handoff now or on close, offline restart, per-version skipping and explicit rediscovery passed.');
-  } finally {
-    if (app) {
-      // A failed handoff assertion can leave the fixture waiting for a simulated shell response.
-      const child = app.process();
-      const stop = setTimeout(() => child.kill(), 5000);
-      try { await app.close(); } finally { clearTimeout(stop); }
+  } catch (error) {
+    // Asking the reader to close normally can open a native save dialog in the failure scenario.
+    const child = app?.process();
+    if (child?.pid && child.exitCode == null && child.signalCode == null) {
+      try {
+        require('node:child_process').execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
+          { windowsHide: true, timeout: 10000, stdio: 'ignore' });
+      } catch { child.kill(); }
     }
+    throw error;
   }
 }
 
