@@ -38,17 +38,22 @@ jobs:
           if (!$feed) {
             $feed = (Invoke-RestMethod 'https://raw.githubusercontent.com/haoyunLi/PaperBridge/windows/desktop-app/windows/latest-release.json') | ConvertTo-Json -Compress -Depth 4
           }
-          if (($feed | ConvertFrom-Json).version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid public target' }
+          $version = ($feed | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid public target' }
+          # The public 0.2.154 portable was the first to offer Restart in updated portable.
+          if ([version]$version -gt [version]'0.2.154') { "PAPERBRIDGE_PUBLIC_PORTABLE_BASELINE=1" >> $env:GITHUB_ENV }
           "PAPERBRIDGE_VERIFIED_FEED=$feed" >> $env:GITHUB_ENV
       - name: Install the test dependencies
         run: npm ci
-      - name: Download the preceding public installer for the upgrade wizard
-        if: matrix.scenario == 'wizard'
+      - name: Download the preceding public Windows reader
+        if: matrix.scenario == 'wizard' || (startsWith(matrix.scenario, 'portable-') && env.PAPERBRIDGE_PUBLIC_PORTABLE_BASELINE == '1')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./tests/download-previous-setup.ps1
+        run: |
+          $edition = if ('${{ matrix.scenario }}' -like 'portable-*') { 'Portable' } else { 'Setup' }
+          ./tests/download-previous-windows.ps1 -Edition $edition
       - name: Build the candidate reader with an earlier version for shell-handoff checks
-        if: matrix.scenario != 'wizard'
+        if: matrix.scenario != 'wizard' && !(startsWith(matrix.scenario, 'portable-') && env.PAPERBRIDGE_PUBLIC_PORTABLE_BASELINE == '1')
         run: |
           npm version 0.1.0 --no-git-tag-version --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -21,7 +21,7 @@ async function run() {
   const portable = process.env.PAPERBRIDGE_PORTABLE_HANDOFF;
   const kind = portable ? 'Portable' : 'Setup';
   const report = { from: process.env.PAPERBRIDGE_BASELINE_VERSION, to: feed.version, onClose,
-    ...(process.env.PAPERBRIDGE_BASELINE_SHA256 && { previousPublicSetupSHA256: process.env.PAPERBRIDGE_BASELINE_SHA256 }) };
+    ...(process.env.PAPERBRIDGE_BASELINE_SHA256 && { [portable ? 'previousPublicPortableSHA256' : 'previousPublicSetupSHA256']: process.env.PAPERBRIDGE_BASELINE_SHA256 }) };
   const reportFile = path.join(__dirname, '..', 'test-artifacts', 'installed-update.json');
   fs.mkdirSync(path.dirname(reportFile), { recursive: true });
   const checkpoint = stage => { report.stage = stage; fs.writeFileSync(reportFile, JSON.stringify(report, null, 2)); console.log(stage); };
