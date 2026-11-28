@@ -36,26 +36,27 @@ async function run() {
   try {
     let page = await app.firstWindow();
     await openWorkspaceView(page, 'Reader');
-    await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('ollama:models');
       ipcMain.handle('ollama:models', () => ['translategemma:4b']);
       ipcMain.removeHandler('ollama:generate');
       ipcMain.handle('ollama:generate', (_event, request) => request.prompt);
     });
-    await page.locator('#block-3 .source-text').evaluate(element => {
+    await page.locator('#block-3 .source-text').evaluate(async element => {
+      element.scrollIntoView({ block: 'end', behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const node = element.firstChild, offset = node.textContent.lastIndexOf('bank');
       const range = document.createRange();
       range.setStart(node, offset); range.setEnd(node, offset + 4);
       const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
       element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
-    const lookup = page.getByRole('dialog', { name: 'Quick selection' });
-    await lookup.getByRole('button', { name: 'Explain', exact: true }).click();
-    const explanation = await lookup.locator('.inspector-result.explain p').innerText();
+    const inspector = page.locator('.inspector');
+    await inspector.getByRole('button', { name: 'Explain', exact: true }).click();
+    const explanation = await inspector.locator('.inspector-result.explain p').innerText();
     assert.match(explanation, /river bank eroded/);
     assert.doesNotMatch(explanation, /issued loans/);
-    await lookup.getByRole('button', { name: 'Close quick lookup' }).click();
+    await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
     await page.locator('#block-2 .source-text').evaluate(element => {
       const range = document.createRange();
       range.selectNodeContents(element);

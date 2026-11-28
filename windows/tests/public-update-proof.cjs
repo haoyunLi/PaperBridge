@@ -65,7 +65,14 @@ async function run() {
           await page.getByRole('tab', { name: 'Updates', exact: true }).click();
           const settings = page.getByRole('dialog');
           await settings.getByRole('button', { name: 'Check now', exact: true }).click();
-          await settings.getByRole('button', { name: kind === 'Setup' ? 'Download installer' : 'Download portable update', exact: true }).click();
+          const download = settings.getByRole('button', { name: kind === 'Setup' ? 'Download installer' : 'Download portable update', exact: true });
+          if (phase === 'offline') {
+            // The prior reader already verified these files. Recover the ready action while automatic downloads are off.
+            await settings.getByRole('button', { name: 'Show downloaded update', exact: true }).waitFor({ timeout: 10000 });
+            assert.equal(await download.count(), 0);
+          } else {
+            await download.click();
+          }
           const status = settings.getByRole('status').filter({ hasText: /Download complete|Could not verify|failed/i });
           await status.waitFor({ timeout: 45000 });
           if (phase === 'changed') {

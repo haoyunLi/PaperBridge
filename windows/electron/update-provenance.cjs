@@ -66,16 +66,22 @@ async function readPublicProof(url, signal, fetchImpl) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-async function verifyUpdateProvenance(download, directory, signal, fetchImpl = fetch) {
-  const name = releaseProof(download);
-  const cached = path.join(directory, name);
+async function verifyCachedProvenance(download, directory, signal) {
+  const cached = path.join(directory, releaseProof(download));
   try {
     const stat = await fs.lstat(cached);
     if (stat.isFile() && stat.size <= maximumProofBytes) {
       await verifyBundle(JSON.parse(await fs.readFile(cached, 'utf8')), download, signal);
-      return;
+      return true;
     }
   } catch { signal.throwIfAborted(); }
+  return false;
+}
+
+async function verifyUpdateProvenance(download, directory, signal, fetchImpl = fetch) {
+  if (await verifyCachedProvenance(download, directory, signal)) return;
+  const name = releaseProof(download);
+  const cached = path.join(directory, name);
   const url = repository + '/releases/download/' + download.tag + '/' + name;
   let proof;
   try {
@@ -94,4 +100,4 @@ async function verifyUpdateProvenance(download, directory, signal, fetchImpl = f
   } finally { await fs.rm(temporary, { recursive: true, force: true }); }
 }
 
-module.exports = { verifyUpdateProvenance, verifyBundle };
+module.exports = { verifyUpdateProvenance, verifyCachedProvenance, verifyBundle };

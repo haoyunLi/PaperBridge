@@ -60,6 +60,30 @@ test('a long Windows download directory keeps the Internet zone when the verifie
   assert.equal(await fs.readFile(path.join(directory, portable.name) + stream, 'utf8'), zone);
 });
 
+test('rediscovery stays offline and an explicit download can take over an unfinished cache check', async t => {
+  let transfers = 0, requestedProofs = 0;
+  const { directory, create } = await fixture(t, async (_download, file) => {
+    transfers++;
+    await fs.writeFile(file, payload);
+  }, async () => { requestedProofs++; });
+  const absent = create();
+  await absent.restore(next);
+  assert.equal(absent.state.phase, 'idle');
+  await fs.writeFile(path.join(directory, portable.name), payload);
+  const unproven = create();
+  await unproven.restore(next);
+  assert.equal(unproven.state.phase, 'idle');
+  assert.equal(transfers, 0);
+  assert.equal(requestedProofs, 0);
+  const restarted = create();
+  const checking = restarted.restore(next);
+  await restarted.prepare(next, { manual: true });
+  await checking;
+  assert.equal(restarted.state.phase, 'ready');
+  assert.equal(transfers, 0);
+  assert.equal(requestedProofs, 1);
+});
+
 test('prepare is shared, verifies before publication and reuses the exact file after restart', async t => {
   let calls = 0;
   const { directory, changes, shown, create } = await fixture(t, async (download, file, signal, progress) => {

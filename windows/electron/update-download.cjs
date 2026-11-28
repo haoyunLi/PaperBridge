@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { compareVersions } = require('./updates.cjs');
-const { verifyUpdateProvenance } = require('./update-provenance.cjs');
+const { verifyUpdateProvenance, verifyCachedProvenance } = require('./update-provenance.cjs');
 
 async function matchesRelease(filename, file, signal) {
   const stat = await fs.promises.lstat(filename).catch(error => {
@@ -97,6 +97,26 @@ class UpdateDownload {
     const previous = this.download;
     return Boolean(previous && download && previous.url === download.url &&
       previous.file?.sha256 === download.file?.sha256 && previous.file?.size === download.file?.size);
+  }
+
+  async restore(download) {
+    if (this.matches(download)) return;
+    this.cancel();
+    if (!download?.file) return;
+    this.download = download;
+    const controller = this.controller = new AbortController();
+    const { signal } = controller;
+    try {
+      await this.cleanup;
+      const filename = path.join(this.directory, download.file.name);
+      if (await matchesRelease(filename, download.file, signal) && await verifyCachedProvenance(download, this.directory, signal)) {
+        if (!signal.aborted) this.publish({ tag: download.tag, phase: 'ready' });
+      }
+    } catch {
+      // A missing or unreadable local update leaves the ordinary download button available.
+    } finally {
+      if (this.controller === controller) this.controller = null;
+    }
   }
 
   prepare(download, { manual = false } = {}) {

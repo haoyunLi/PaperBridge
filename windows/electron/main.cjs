@@ -232,8 +232,10 @@ function registerHandlers() {
     if (automatic && skipped) return { status: 'skipped', currentVersion: result.currentVersion };
     offeredUpdateTag = result.status === 'available' ? result.tag : null;
     availableDownload = candidate;
-    if (candidate && !skipped && backgroundUpdatesEnabled()) void updateFiles.prepare(candidate);
-    else if (!updateFiles.matches(candidate)) updateFiles.cancel();
+    if (candidate && !skipped) {
+      if (backgroundUpdatesEnabled()) void updateFiles.prepare(candidate);
+      else void updateFiles.restore(candidate);
+    } else if (!updateFiles.matches(candidate)) updateFiles.cancel();
     const canOpenInstaller = Boolean(app.isPackaged && !portable && candidate?.file?.name === `PaperBridge-Windows-${result.latestVersion}-x64-Setup.exe`);
     const canCloseForPortable = Boolean(app.isPackaged && portable && candidate?.file?.name === `PaperBridge-Windows-${result.latestVersion}-x64-Portable.exe`);
     return { ...result, downloadLabel: candidate?.label, downloadInApp: Boolean(candidate?.file), canOpenInstaller, canCloseForPortable,
@@ -242,7 +244,7 @@ function registerHandlers() {
   ipcMain.handle('updates:skip', (_event, tag) => {
     if (!tag || tag !== offeredUpdateTag) throw new Error('Check for updates to find the current release.');
     store.skipUpdate(tag);
-    if (updateFiles.state.tag === tag) updateFiles.cancel();
+    updateFiles.cancel();
     availableDownload = null;
     offeredUpdateTag = null;
   });

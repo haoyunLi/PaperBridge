@@ -8,6 +8,8 @@
 | G14 应用内更新 | 发现新版、跳过、下载、校验。安装版可立即打开向导，或指定这次退出时保存阅读进度并打开已校验的 Setup。便携版可退出并在文件资源管理器选中新版。 | 与 Mac 同等的自动安装和重启体验。 |
 | G15 Windows 分发与签名 | GitHub 下载、构建来源证明、SHA-256 校验，以及全新 Windows 的安装版和便携版启动。 | Windows 信任的发布者签名。 |
 
+已下载的更新可在重开阅读器后恢复。关闭自动下载时，阅读器只核对本机已存的安装包或便携包及其 GitHub 构建证明。全新 Windows 另用已发布的 0.2.138 下载并升级到 0.2.140，新版读回原书签与笔记。[本机缓存验收](tests/public-update-proof.cjs) · [已发布版本升级验收](https://github.com/haoyunLi/PaperBridge/actions/runs/46145612492)
+
 翻译已在 RX 7800 XT 上实测 4B、12B 和 27B。4B 另在 CPU 回退时验证了数值、单位、否定和重开后的结果。[AMD 型号实测](AMD_DEVICE_TEST.md) · [CPU 对照](WHOLE_APP_REVIEW.md#本机-cpu-翻译回退) · [Windows 下载](README.md#download-for-windows-x64)
 
 本机用隔离的 Ollama 服务实测 GPU 不可用时的 CPU 翻译。三段英文逐段译为中文，显存分配均为零，重开后保留译文。[回退实测](WHOLE_APP_REVIEW.md#本机-cpu-翻译回退)
