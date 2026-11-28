@@ -6,6 +6,10 @@
 
 「置信区间」第一次仍得到 `95% confidence interval`。阅读器检测到百分数来自周围的句子，再用精确选区做一次本地翻译，返回 `Confidence interval`。其余五例各用一次请求。英文到中文的十二例在此版本也逐例复测通过。[中文例句](tests/mac-parity/selection-terms-reverse.json) · [真机操作脚本](tests/live-selection-terms.cjs)
 
+同样的六个例句在 Intel Mac 上由 1.10.0 原生选区操作提交，使用相同的 4B 权重，两处「质量」均返回 `Quality`，其余四例符合预期。在 Windows 的已生成译文中再拖选「质量」和「置信区间」，也能按译文所在句子查回英文。[Mac 原生六例](https://github.com/haoyunLi/PaperBridge/actions/runs/46153545994)
+
+段落翻译另有模型差异。测量干燥样品的例句中，TranslateGemma 4B 写作「研究人员使用分析天平测量干燥样品。结果为十二克」，即使保存 `mass → 质量` 也省略了质量。通过 Settings → Models 把段落模型换成本机已有的 `qwen3:4b-instruct`，保留 4B 用于查词，再单独重译，得到「研究人员使用分析天平测定了干燥样品的质量，结果为十二克」。拖选此处的「质量」，4B 返回 `mass`。
+
 ## 长路径下从首次引导安装 OCR
 
 在这台 RX 7800 XT 上，从空工具目录点击「Install MinerU」，0.2.155 在构建 `jieba` 时报告文件名过长。缩短构建路径后，解析器可以安装和识别显卡，但 Python 在实际解析扫描件时仍找不到已安装的深层模块。0.2.156 给构建缓存建立临时短路径，并为解析器自己的 Python 环境提供可访问长文件名的导入路径。已安装的环境可以直接复用。[安装回归](tests/setup.test.cjs) · [解析器环境回归](tests/mineru-discovery.test.cjs)

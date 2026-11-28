@@ -228,13 +228,13 @@ async function run() {
     await assert.rejects(page.evaluate(tag => window.paperBridge.openUpdateInstaller(tag), identity.tag), /installed reader/);
     await provideDownload(app);
     await restartedDownload.getByRole('button', { name: 'Download portable update' }).click();
-    const portableAction = restartedDownload.getByRole('button', { name: 'Close and show portable update', exact: true });
+    const portableAction = restartedDownload.getByRole('button', { name: 'Restart in updated portable', exact: true });
     await portableAction.waitFor();
     assert.equal(await restartedDownload.getByRole('button', { name: 'Open installer', exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Close and show portable update', exact: true }).waitFor();
-    const restartPortable = page.getByRole('button', { name: 'Restart in updated portable', exact: true });
+    const restartPortable = page.getByRole('dialog').getByRole('button', { name: 'Restart in updated portable', exact: true });
     await restartPortable.waitFor();
     await app.evaluate(({ app, shell }) => {
       shell.openPath = async filename => {
@@ -242,13 +242,12 @@ async function run() {
         return 'Windows confirmation was cancelled.';
       };
     });
-    await restartPortable.click();
+    await page.keyboard.press('Escape');
+    await portableAction.click();
     await page.getByText(/PaperBridge kept this window open.*Windows did not open the portable update/).waitFor();
     assert.deepEqual(await app.evaluate(() => global.__portableOpen), { filename: savedFile, locked: false });
     assert.equal(await app.evaluate(({ app }) => app.hasSingleInstanceLock()), true);
-    assert.ok(await restartPortable.isEnabled());
-    assert.equal(await page.getByRole('checkbox', { name: /Setup when I close/ }).count(), 0);
-    await page.keyboard.press('Escape');
+    assert.ok(await portableAction.isEnabled());
     const revealReceipt = path.join(workspace, 'portable-reveal.json');
     await recordPortableSelection(app, revealReceipt, savedFile);
     await app.evaluate(({ ipcMain }) => {
@@ -292,8 +291,12 @@ async function run() {
     assert.ok(store.paper(paperId).blocks[1].notes.some(note => note.body === noteText));
     await restartedDownload.getByRole('button', { name: 'Download portable update', exact: true }).click();
     await portableAction.waitFor();
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Updates', exact: true }).click();
+    assert.equal(await page.getByRole('checkbox', { name: /Setup when I close/ }).count(), 0);
+    const closeAndReveal = page.getByRole('dialog').getByRole('button', { name: 'Close and show portable update', exact: true });
     const closed = app.waitForEvent('close', { timeout: 20000 });
-    await portableAction.click();
+    await closeAndReveal.click();
     await closed; app = null;
     assert.deepEqual(JSON.parse(fs.readFileSync(revealReceipt, 'utf8')), { filename: savedFile, stillOwnsProfile: false });
     const savedPaper = store.paper(paperId);

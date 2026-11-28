@@ -72,6 +72,7 @@ async function run() {
         guide.getByRole('button', { name: 'Repair / update MinerU', exact: true }).waitFor({ timeout }),
         error.waitFor({ timeout }).then(async () => { throw Error(await error.innerText()); })
       ]);
+      installReport.guideDevice = await guide.locator('.onboarding-readiness.ready').filter({ hasText: 'MinerU parser' }).locator('p').innerText();
       await next(); await next();
     } else if (installMineru) {
       await page.getByRole('button', { name: 'Local AI setup', exact: true }).click();
@@ -109,6 +110,7 @@ async function run() {
     }
     if (onboarding) {
       Object.assign(installReport, { setupSeconds, mineruVersion: detected.version, runtime: detected.runtime, source: detected.source });
+      if (detected.runtime?.description) assert.ok(installReport.guideDevice.includes(detected.runtime.description), installReport.guideDevice);
       if (detected.kitExecutable) {
         const { mineru4Environment } = require('../electron/mineru-discovery.cjs');
         const hardware = execFileSync(detected.kitExecutable, ['hardware', 'info', '--json'], {

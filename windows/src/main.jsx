@@ -1398,6 +1398,7 @@ function App() {
   }, [readySetupTag]);
   const updateActionAvailable = filePhase === 'ready' && (updateInfo?.canOpenInstaller || updateInfo?.canCloseForPortable);
   const updateActionLabel = updateInfo?.canCloseForPortable ? 'Close and show portable update' : 'Open installer';
+  const restartPortable = updateActionAvailable && updateInfo.canCloseForPortable ? () => finishUpdateDownload('restartPortable') : null;
   const updateButtonLabel = filePhase === 'downloading' ? 'Cancel download' : filePhase === 'ready' ? 'Show downloaded update' : updateInfo?.downloadLabel;
   const [deferredUpdateTag, setDeferredUpdateTag] = useState('');
   const showUpdateBanner = updateInfo?.status === 'available' && updateInfo.tag !== deferredUpdateTag;
@@ -4369,7 +4370,7 @@ function App() {
         {libraryPersistenceWarning && modal !== 'library' && <div role="alert"><Notice tone="error" onClose={() => setLibraryPersistenceWarning('')}>{libraryPersistenceWarning}</Notice></div>}
         {showUpdateBanner && <div className="update-banner" role="status">
           <div><strong>{updateInfo.stale ? `Previously found PaperBridge for Windows ${updateInfo.latestVersion}` : `PaperBridge for Windows ${updateInfo.latestVersion} is available`}</strong>{fileMessage && <div role="status">{fileMessage}</div>}</div>
-          {updateActionAvailable && <button className="button blue" disabled={Boolean(busy || usingUpdate)} onClick={finishUpdateDownload}>{updateActionLabel}</button>}
+          {updateActionAvailable && <button className="button blue" disabled={Boolean(busy || usingUpdate)} onClick={restartPortable || finishUpdateDownload}>{restartPortable ? 'Restart in updated portable' : updateActionLabel}</button>}
           {updateButtonLabel && <button className={updateActionAvailable || filePhase === 'downloading' ? 'button outline' : 'button blue'} onClick={downloadUpdate}>{updateButtonLabel}</button>}
           <button className="button outline" onClick={openUpdateRelease}>View release</button>
           <button className="button ghost" onClick={() => { sidebarToggleRef.current?.focus({ preventScroll: true }); setDeferredUpdateTag(updateInfo.tag); }}>Later</button>
@@ -4510,7 +4511,7 @@ function App() {
           onUse: useRecommendedModel, onRecommendation: model => { setPullModel(model.id); downloadModel(model.id, model); } }}
         openAITools={{ ...openAIState, onKeyStatus: refreshOpenAIKeyStatus, onSaveKey: saveOpenAIKey, onRemoveKey: removeOpenAIKey, onConsent: setOpenAIConsent, onRefresh: refreshOpenAIModels }}
         hardwareTools={{ hardware, mineruRuntime, checking: checkingHardware, onCheck: checkHardware, error: hardwareError }}
-        updates={{ version: appVersion, checking: checkingUpdates, status: updateStatus, availableVersion: updateInfo?.latestVersion, downloadLabel: updateButtonLabel, downloadInApp: updateInfo?.downloadInApp, filePhase, fileMessage, portableHandoff: updateInfo?.canCloseForPortable, readySetupTag, setupOnClose, onScheduleSetup: scheduleSetup, onUseUpdate: updateActionAvailable ? finishUpdateDownload : null, onRestartPortable: updateActionAvailable && updateInfo?.canCloseForPortable ? () => finishUpdateDownload('restartPortable') : null, updateActionLabel, updateActionBusy: Boolean(busy || usingUpdate), onDownload: downloadUpdate, onViewRelease: openUpdateRelease, onSkip: skipUpdate, onCheck: () => checkForUpdates(false) }} />}
+        updates={{ version: appVersion, checking: checkingUpdates, status: updateStatus, availableVersion: updateInfo?.latestVersion, downloadLabel: updateButtonLabel, downloadInApp: updateInfo?.downloadInApp, filePhase, fileMessage, portableHandoff: updateInfo?.canCloseForPortable, readySetupTag, setupOnClose, onScheduleSetup: scheduleSetup, onUseUpdate: updateActionAvailable ? finishUpdateDownload : null, onRestartPortable: restartPortable, updateActionLabel, updateActionBusy: Boolean(busy || usingUpdate), onDownload: downloadUpdate, onViewRelease: openUpdateRelease, onSkip: skipUpdate, onCheck: () => checkForUpdates(false) }} />}
       {modal === 'glossary' && <SavedTerminology glossary={glossary} saving={glossarySaving} error={glossaryError} onRemove={removeTerm} />}
       {modal === 'library' && <LibraryView entries={library} query={libraryDialogSearch} setQuery={setLibraryDialogSearch} loadPaper={loadPaper} setModal={setModal} busy={Boolean(busy)} onEditLabel={editLibraryLabel} persistenceWarning={libraryPersistenceWarning} />}
       {modal === 'libraryLabel' && libraryEdit && <LibraryLabelEditor key={libraryEdit.id} item={libraryEdit} onSave={saveLibraryLabel} onSaved={returnToLibrary} onCancel={returnToLibrary} />}
