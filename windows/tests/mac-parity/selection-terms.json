@@ -1,0 +1,57 @@
+[
+  {
+    "word": "bank",
+    "sentence": "The river bank eroded during the flood.",
+    "translations": [
+      "河岸",
+      "岸边",
+      "岸"
+    ]
+  },
+  {
+    "word": "bank",
+    "sentence": "The bank approved the mortgage loan.",
+    "translations": [
+      "银行"
+    ]
+  },
+  {
+    "word": "cell",
+    "sentence": "The lithium-ion cell discharged at 4 A.",
+    "translations": [
+      "电池",
+      "电芯",
+      "电池单元"
+    ]
+  },
+  {
+    "word": "cell",
+    "sentence": "The epithelial cell divided after treatment.",
+    "translations": [
+      "细胞"
+    ]
+  },
+  {
+    "word": "current",
+    "sentence": "The current through the resistor was measured at 3 A.",
+    "translations": [
+      "电流"
+    ]
+  },
+  {
+    "word": "current",
+    "sentence": "The current model supersedes the version published in 2019.",
+    "translations": [
+      "当前",
+      "当前的",
+      "现有",
+      "现有的",
+      "目前",
+      "目前的",
+      "现行",
+      "现行的",
+      "现在",
+      "现在的"
+    ]
+  }
+]

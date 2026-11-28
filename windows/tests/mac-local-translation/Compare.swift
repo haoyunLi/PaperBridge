@@ -46,16 +46,58 @@ struct CompareLocalTranslation {
         try JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys]).write(to: outputURL, options: .atomic)
     }
 
+    struct WordSample: Decodable {
+        let word: String
+        let sentence: String
+        let translations: [String]
+    }
+
+    @MainActor
+    static func compareSelectedWords(_ model: PaperReaderViewModel, sourceURL: URL, outputURL: URL) async throws {
+        let samples = try JSONDecoder().decode([WordSample].self, from: Data(contentsOf: sourceURL))
+        let text = samples.map(\.sentence).joined(separator: " ")
+        model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
+            cleanedText: text, paragraphs: [text], excludedReferenceParagraphs: [], referenceSectionTitle: nil))
+        model.settings = AppSettings()
+        model.settings.ollamaBaseURL = "http://127.0.0.1:11491"
+        var records: [[String: Any]] = []
+        for sample in samples {
+            let paragraph = text as NSString
+            let sentence = paragraph.range(of: sample.sentence)
+            guard sentence.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
+            let word = paragraph.range(of: sample.word, options: [], range: sentence)
+            guard word.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
+            model.captureTextSelection(ReaderTextSelection(paragraphID: 1, side: .original, text: sample.word,
+                context: text, rangeLocation: word.location, rangeLength: word.length))
+            model.translateTextSelection()
+            let deadline = Date().addingTimeInterval(180)
+            while model.isSelectionLookupBusy {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            let translation = model.selectionTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+            records.append(["word": sample.word, "sentence": sample.sentence, "rangeLocation": word.location,
+                "translation": translation, "expectedMeaning": sample.translations.contains(translation),
+                "error": model.selectionLookupError ?? ""])
+        }
+        try JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys]).write(to: outputURL, options: .atomic)
+    }
+
     @MainActor
     static func main() async throws {
         let arguments = CommandLine.arguments
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
+        if arguments.count == 4 && arguments[1] == "--selection-terms" {
+            try await compareSelectedWords(model, sourceURL: URL(fileURLWithPath: arguments[2]),
+                outputURL: URL(fileURLWithPath: arguments[3]))
+            return
+        }
         let article = try JSONDecoder().decode(Article.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
         let selected = article.blocks.filter { (54...56).contains($0.id) }
         guard selected.map(\.id) == [54, 55, 56] else { throw CocoaError(.fileReadCorruptFile) }
         let text = selected.map(\.text)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
         model.applyLoadedPaper(PaperDocument(name: "Good enough practices in scientific computing",
             checksum: Hashing.sha256(text.joined(separator: "\n\n")), cleanedText: text.joined(separator: "\n\n"),
             paragraphs: text, excludedReferenceParagraphs: [], referenceSectionTitle: nil))
