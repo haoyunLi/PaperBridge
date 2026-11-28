@@ -1316,8 +1316,12 @@ function selectionLookupInput(paper, selection, settings, explanationLanguage, g
   const quote = selection.quote ?? selection.text;
   const block = paper.blocks.find(item => item.id === selection.id);
   const translated = selection.kind === 'translation';
-  const blockContext = translated ? block?.translation : block?.text;
-  const fullContext = (isPdfScope(selection.scope) || selection.renderedAnchor ? selection.context : blockContext || selection.context) || '';
+  const blockContext = block && !isPdfScope(selection.scope) ? selection.renderedText ?? anchorText(block, selection.kind) : null;
+  const fullContext = blockContext ?? selection.context ?? '';
+  // Reader and Paper block offsets refer to the complete displayed paragraph. Other
+  // rendered surfaces retain up to 300 preceding characters with their selection.
+  const contextOffset = blockContext != null ? selection.displayOffset ?? selection.offset
+    : !isPdfScope(selection.scope) && Number.isInteger(selection.displayOffset) ? Math.min(300, selection.displayOffset) : null;
   const from = translated ? settings.targetLanguage : settings.sourceLanguage;
   const to = translated ? settings.sourceLanguage : settings.targetLanguage;
   const model = activeAIModel(settings, 'quickLookup');
@@ -1325,7 +1329,7 @@ function selectionLookupInput(paper, selection, settings, explanationLanguage, g
   const identity = selectionIdentity(selection);
   const key = JSON.stringify([paper.id, selectionTranslationCacheVersion, identity, quote, fullContext, from, to, model,
     aiCacheNamespace(settings), explanationLanguage, terms]);
-  return { key, identity, quote, fullContext, from, to, model, terms };
+  return { key, identity, quote, fullContext, contextOffset, from, to, model, terms };
 }
 
 function SelectionResults({ results }) {
@@ -3161,13 +3165,14 @@ function App() {
     if (!inspector || focus) {
       setSelection(current => current && !current.showQuickLookup ? { ...current, showQuickLookup: true } : current);
     }
-    const { key, identity, quote, fullContext, from, to, model, terms } = input;
+    const { key, identity, quote, fullContext, contextOffset, from, to, model, terms } = input;
     if (lookupCache.get(key)?.[kind] !== undefined) {
       setSelectionLookup({ key, status: 'Using cached quick lookup.', error: '' });
       return;
     }
-    const sourceContext = omitInlineImageData(fullContext);
-    const context = selectionContext(sourceContext, quote, kind === 'translate' ? 600 : 2400);
+    const context = selectionContext(fullContext, quote, kind === 'translate' ? 600 : 2400, {
+      offset: contextOffset, text: selectionRef.current.text, markRepeated: kind === 'explain'
+    });
     setSelectionLookup({ status: '', error: '' });
     const token = startTask(kind === 'translate' ? 'Translating selection…' : 'Explaining selection…');
     token.kind = 'selection'; token.selectionKey = identity;
@@ -3175,7 +3180,7 @@ function App() {
       if (!await prepareTaskAI(config, kind === 'explain' || from !== to ? ['quickLookup'] : [], token)) return;
       let output = quote;
       if (kind === 'translate' && from !== to) {
-        const withContext = context.includes(quote) && spansCompleteSentences(quote, sourceContext);
+        const withContext = context.includes(quote) && spansCompleteSentences(quote, omitInlineImageData(fullContext));
         const strict = strictSelectionTranslationPrompt(quote, from, to, terms);
         const prompt = withContext ? selectionTranslationPrompt(quote, context, from, to, terms) : strict;
         const system = translationInstructions(config, to, currentPaper.name, selectionTranslationSystem(to));

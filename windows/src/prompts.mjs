@@ -21,17 +21,27 @@ Paper excerpt:
 ${text}`;
 export const selectionTranslationCacheVersion = 'selection-translation-v3';
 export const omitInlineImageData = text => String(text || '').replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[local image]');
-export const selectionContext = (context, selection, maximumLength) => {
+export function selectionContext(context, selection, maximumLength, { offset, text = selection, markRepeated = false } = {}) {
   const source = String(context || '');
-  const selected = String(selection || '');
+  const selected = omitInlineImageData(selection);
   const limit = Math.max(Number(maximumLength) || 0, selected.length);
-  if (source.length <= limit) return source;
-  const location = source.indexOf(selected);
-  if (location < 0) return source.slice(0, limit);
-  const availableContext = Math.max(0, limit - selected.length);
-  const start = Math.max(0, location - Math.floor(availableContext / 2));
-  return source.slice(start, Math.min(source.length, start + limit));
-};
+  if (text && Number.isInteger(offset) && offset >= 0 && source.startsWith(text, offset)) {
+    // Sanitize either side separately so removing image data cannot shift the selected occurrence.
+    const before = omitInlineImageData(source.slice(0, offset));
+    const after = omitInlineImageData(source.slice(offset + text.length));
+    const start = before.length + selected.length + after.length <= limit ? 0
+      : Math.max(0, before.length - Math.floor((limit - selected.length) / 2));
+    const left = before.slice(start);
+    const right = after.slice(0, limit - left.length - selected.length);
+    const repeated = markRepeated && (left.includes(selected) || right.includes(selected));
+    return left + (repeated ? '<selected>' + selected + '</selected>' : selected) + right;
+  }
+  const sanitized = omitInlineImageData(source);
+  if (sanitized.length <= limit) return sanitized;
+  const location = sanitized.indexOf(selected);
+  const start = Math.max(0, location - Math.floor((limit - selected.length) / 2));
+  return sanitized.slice(start, start + limit);
+}
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 export function spansCompleteSentences(selection, context) {
   const quote = selection.trim().replace(/\s+/g, ' ');

@@ -13,11 +13,12 @@ async function run() {
   const dir = fs.mkdtempSync(path.join(artifacts, 'selection-edges-'));
   const id = 'd'.repeat(64);
   const longQuote = 'A'.repeat(149) + '🧪 followed by a full measurement and its uncertainty.';
+  const river = 'The bank issued loans. ' + 'The measurement was repeated. '.repeat(110) + 'The river bank eroded during the flood.';
   const file = path.join(dir, 'papers', id + '.json');
   fs.mkdirSync(path.dirname(file));
   fs.writeFileSync(file, JSON.stringify({ id, type: 'text', sourceMode: 'text', name: 'Benchmark readings',
     blocks: [{ id: 1, text: samples[0].context, translation: samples[1].context, status: 'ok', notes: [] },
-      { id: 2, text: longQuote, notes: [] }],
+      { id: 2, text: longQuote, notes: [] }, { id: 3, text: river, notes: [] }],
     summary: { source: samples[2].context, target: samples[3].context, sourceLanguage: 'English', targetLanguage: 'Simplified Chinese', claims: [] },
     inspectorOpen: true, position: { tab: 'Reader', displayMode: 'bilingual', block: 1 } }));
   fs.writeFileSync(path.join(dir, 'last-paper.json'), JSON.stringify({ id }));
@@ -36,6 +37,25 @@ async function run() {
     let page = await app.firstWindow();
     await openWorkspaceView(page, 'Reader');
     await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('ollama:models');
+      ipcMain.handle('ollama:models', () => ['translategemma:4b']);
+      ipcMain.removeHandler('ollama:generate');
+      ipcMain.handle('ollama:generate', (_event, request) => request.prompt);
+    });
+    await page.locator('#block-3 .source-text').evaluate(element => {
+      const node = element.firstChild, offset = node.textContent.lastIndexOf('bank');
+      const range = document.createRange();
+      range.setStart(node, offset); range.setEnd(node, offset + 4);
+      const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const lookup = page.getByRole('dialog', { name: 'Quick selection' });
+    await lookup.getByRole('button', { name: 'Explain', exact: true }).click();
+    const explanation = await lookup.locator('.inspector-result.explain p').innerText();
+    assert.match(explanation, /river bank eroded/);
+    assert.doesNotMatch(explanation, /issued loans/);
+    await lookup.getByRole('button', { name: 'Close quick lookup' }).click();
     await page.locator('#block-2 .source-text').evaluate(element => {
       const range = document.createRange();
       range.selectNodeContents(element);

@@ -153,6 +153,22 @@ test('selection translation keeps a bounded context separate from the exact requ
   assert.doesNotMatch(strictSelectionTranslationPrompt(selected, 'English', 'Chinese'), /CONTEXT_DO_NOT_TRANSLATE/);
 });
 
+test('quick lookup keeps the chosen occurrence and its displayed quote through image redaction', async () => {
+  const { selectionContext } = await import('../src/prompts.mjs');
+  const first = 'The bank made a loan. ', middle = 'Measured the depth. '.repeat(200);
+  const image = '![figure](data:image/png;base64,' + 'A'.repeat(8000) + ') ';
+  const last = 'Along the river bank the water rose.';
+  const context = first + middle + image + last;
+  const excerpt = selectionContext(context, 'bank', 2400, { offset: context.lastIndexOf('bank'), markRepeated: true });
+  assert.match(excerpt, /Along the river bank/);
+  assert.doesNotMatch(excerpt, /loan|base64|AAAA/);
+  assert.equal(selectionContext('bank loans; river bank.', 'bank', 600, { offset: 18, markRepeated: true }),
+    'bank loans; river <selected>bank</selected>.');
+  assert.equal(selectionContext('firstcellsecondcell', 'second cell', 600, { offset: 9, text: 'secondcell' }),
+    'firstcellsecond cell');
+  assert.doesNotMatch(selectionContext('bank loans; river bank.', 'bank', 600, { offset: 3, markRepeated: true }), /<selected>/);
+});
+
 test('the length guard flags excessive output for short selections', async () => {
   const { isLikelyOverexpandedSelection, selectionTranslationCacheVersion } = await import('../src/prompts.mjs');
   assert.equal(selectionTranslationCacheVersion, 'selection-translation-v3');
