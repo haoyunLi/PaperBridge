@@ -8,7 +8,7 @@ on:
 jobs:
   clean-windows-setup:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: ${{ endsWith(github.ref_name, '-ocr') && 75 || 45 }}
     defaults:
       run:
         shell: pwsh
@@ -46,9 +46,19 @@ jobs:
       - name: Install Ollama and translate with the first-run model card
         timeout-minutes: 36
         run: node tests/clean-ollama-setup.cjs
+      - name: Install the optional parser from Getting Started and translate an image-only PDF
+        if: endsWith(github.ref_name, '-ocr')
+        timeout-minutes: 36
+        env:
+          PAPERBRIDGE_LIVE_INSTALL_MINERU: '1'
+          PAPERBRIDGE_TOOLS_ROOT: ${{ runner.temp }}/Clean OCR Tools
+        run: node tests/live-ocr.cjs --onboarding-install --fax
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: clean-windows-local-ai
-          path: windows/test-artifacts/clean-ollama-report.json
+          path: |
+            windows/test-artifacts/clean-ollama-report.json
+            windows/test-artifacts/live-fax-report.json
+            windows/test-artifacts/clean-ocr-install.json
           if-no-files-found: ignore

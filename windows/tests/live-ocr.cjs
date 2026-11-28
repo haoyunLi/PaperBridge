@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { _electron: electron } = require('playwright-core');
+const { launchTestReader } = require('./launch-test-reader.cjs');
 const { mineruPython } = require('../electron/mineru-discovery.cjs');
 
 async function run() {
@@ -12,6 +12,8 @@ async function run() {
   const installMineru = process.env.PAPERBRIDGE_LIVE_INSTALL_MINERU === '1';
   const expectDirectML = process.env.PAPERBRIDGE_LIVE_DIRECTML === '1';
   const toolsRoot = process.env.PAPERBRIDGE_TOOLS_ROOT;
+  const onboarding = process.argv.includes('--onboarding-install');
+  if (onboarding) assert.ok(installMineru, 'The first-run parser check needs a fresh managed installation');
   if (installMineru) {
     assert.ok(toolsRoot && path.isAbsolute(toolsRoot) && !fs.existsSync(toolsRoot), 'One-click testing requires a new absolute PAPERBRIDGE_TOOLS_ROOT');
     assert.ok(!process.env.PAPERBRIDGE_LIVE_MINERU, 'One-click testing must discover its managed installation');
@@ -24,18 +26,40 @@ async function run() {
   const source = path.join(workspace, fax ? 'fax-calibration.pdf' : 'scanned-ocr-input.pdf');
   const passage = fax ? 'The carbon film produced a peak' : 'Researchers measured how a ceramic sample reacted';
   fs.writeFileSync(path.join(workspace, 'settings.json'), JSON.stringify({
-    mineruExecutable: process.env.PAPERBRIDGE_LIVE_MINERU || '', mineruBackend: expectDirectML ? 'auto' : 'pipeline',
-    pdfExtractionMode: 'mineruPreferred', autoCheckUpdates: false, onboardingCompletedVersion: 1,
+    mineruExecutable: process.env.PAPERBRIDGE_LIVE_MINERU || '', mineruBackend: expectDirectML || onboarding ? 'auto' : 'pipeline',
+    pdfExtractionMode: 'mineruPreferred', autoCheckUpdates: false, onboardingCompletedVersion: onboarding ? 0 : 1,
     translationModel: model, ollamaBaseURL, setupComponents: { ollama: false, models: false, mineru: true }
   }));
-  const executablePath = process.env.PAPERBRIDGE_TEST_EXECUTABLE;
-  const app = await electron.launch({ ...(executablePath && { executablePath }), cwd: root,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + path.join(workspace, 'profile')], env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace }, timeout: 30000 });
+  const app = await launchTestReader({ cwd: root, env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace }, timeout: 30000 });
+  const installReport = { version: await app.evaluate(({ app }) => app.getVersion()), phases: [] };
+  const saveInstallReport = () => fs.writeFileSync(path.join(artifacts, 'clean-ocr-install.json'), JSON.stringify(installReport, null, 2));
   try {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1320, height: 820 });
     const setupStarted = performance.now();
-    if (installMineru) {
+    if (onboarding) {
+      if (process.env.PAPERBRIDGE_CLEAN_RELEASE) assert.equal(installReport.version, process.env.PAPERBRIDGE_CLEAN_RELEASE);
+      const guide = page.locator('.onboarding');
+      const next = () => guide.getByRole('button', { name: 'Continue', exact: true }).click();
+      await next(); await next(); await next();
+      await page.exposeFunction('recordParserSetup', message => {
+        if (installReport.phases.at(-1) !== message) {
+          installReport.phases.push(message);
+          saveInstallReport();
+        }
+      });
+      await page.evaluate(() => window.paperBridge.onProgress(event => {
+        if (event.kind === 'setup' && event.message) void window.recordParserSetup(event.message);
+      }));
+      await guide.getByRole('button', { name: 'Install MinerU', exact: true }).click();
+      const error = guide.locator('.onboarding-error');
+      const timeout = 25 * 60000;
+      await Promise.race([
+        guide.getByRole('button', { name: 'Repair / update MinerU', exact: true }).waitFor({ timeout }),
+        error.waitFor({ timeout }).then(async () => { throw Error(await error.innerText()); })
+      ]);
+      await next(); await next();
+    } else if (installMineru) {
       await page.getByRole('button', { name: 'Local AI setup', exact: true }).click();
       await page.getByRole('button', { name: 'Install missing components', exact: true }).click();
       const setupResult = page.locator('.setup-success, .setup-error').first();
@@ -50,15 +74,19 @@ async function run() {
       return window.paperBridge.mineruStatus(settings.mineruExecutable, settings.mineruBackend);
     });
     assert.ok(detected.compatible, detected.reason);
-    if (expectDirectML) {
+    if (expectDirectML || (onboarding && detected.runtime?.directml)) {
       assert.equal(detected.runtime?.directml, true, 'MinerU Auto must select a DirectML adapter');
       assert.ok(detected.runtime.devices.length > 0, 'DirectML detection must identify the adapter');
     } else if (detected.kitExecutable) {
       assert.equal(detected.runtime?.checked, true);
       assert.equal(detected.runtime.directml, false);
-      assert.match(detected.runtime.description, /compatibility mode uses CPU/);
+      assert.match(detected.runtime.description, onboarding ? /CPU/i : /compatibility mode uses CPU/);
     }
     if (installMineru) assert.equal(detected.source, 'managed');
+    if (onboarding) {
+      Object.assign(installReport, { setupSeconds, mineruVersion: detected.version, runtime: detected.runtime, source: detected.source });
+      saveInstallReport();
+    }
     if (fax) {
       fs.copyFileSync(path.join(__dirname, 'mac-parity', 'fax-calibration.pdf'), source);
     } else {
@@ -68,7 +96,8 @@ async function run() {
     }
     const started = performance.now();
     await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, source);
-    await page.getByRole('button', { name: 'Open PDF' }).first().click();
+    if (onboarding) await page.getByRole('button', { name: 'Finish & Open PDF', exact: true }).click();
+    else await page.getByRole('button', { name: 'Open PDF' }).first().click();
     await page.waitForFunction(() => /Extracted \d+ blocks|MinerU failed:|No selectable text found/.test(document.body.innerText), null, { timeout: 600000 });
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
     const readerText = (await page.locator('.block').allInnerTexts()).join('\n');
@@ -122,6 +151,12 @@ async function run() {
     assert.ok(report.mineruBlocks > 0, 'MinerU OCR returned no readable blocks');
     assert.match(readerText, fax ? /carbon film/i : /ceramic|magnetic|calibration/i, 'Reader is missing the scanned text');
     assert.match(translation, /[\u3400-\u9fff]/, 'The OCR text was not translated to Chinese');
+  } catch (error) {
+    if (onboarding) {
+      installReport.error = error.message;
+      saveInstallReport();
+    }
+    throw error;
   } finally { await app.close(); }
 }
 
