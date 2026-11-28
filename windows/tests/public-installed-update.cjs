@@ -18,6 +18,8 @@ async function run() {
   const executablePath = path.resolve(process.env.PAPERBRIDGE_TEST_EXECUTABLE);
   const feed = JSON.parse(process.env.PAPERBRIDGE_VERIFIED_FEED);
   const onClose = process.env.PAPERBRIDGE_TEST_SETUP_ON_CLOSE === 'true';
+  const portable = process.env.PAPERBRIDGE_PORTABLE_HANDOFF;
+  const kind = portable ? 'Portable' : 'Setup';
   const report = { from: process.env.PAPERBRIDGE_BASELINE_VERSION, to: feed.version, onClose,
     ...(process.env.PAPERBRIDGE_BASELINE_SHA256 && { previousPublicSetupSHA256: process.env.PAPERBRIDGE_BASELINE_SHA256 }) };
   const reportFile = path.join(__dirname, '..', 'test-artifacts', 'installed-update.json');
@@ -73,19 +75,50 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();
     const settings = page.getByRole('dialog');
-    await settings.getByRole('button', { name: 'Check now', exact: true }).click();
-    await settings.getByRole('button', { name: 'Download installer', exact: true }).click();
-    await settings.getByText('Download complete. SHA-256 and GitHub build proof verified.').waitFor({ timeout: 90000 });
-    checkpoint('verified the public Setup inside the earlier reader');
-    const name = 'PaperBridge-Windows-' + feed.version + '-x64-Setup.exe';
+    const name = 'PaperBridge-Windows-' + feed.version + '-x64-' + kind + '.exe';
     const file = path.join(process.env.LOCALAPPDATA, 'PaperBridge', 'update-downloads', name);
-    assert.equal(fs.statSync(file).size, feed.files.Setup.size);
+    if (portable === 'portable-build') {
+      // Exercise the actual relaunch with the build artifact of the same public bytes.
+      // A separate machine observes the Internet-marked public download.
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.copyFileSync(path.join(process.env.RUNNER_TEMP, 'PaperBridge release build', name), file);
+    }
+    await settings.getByRole('button', { name: 'Check now', exact: true }).click();
+    await settings.getByRole('button', { name: portable ? 'Download portable update' : 'Download installer', exact: true }).click();
+    await settings.getByText('Download complete. SHA-256 and GitHub build proof verified.').waitFor({ timeout: 90000 });
+    checkpoint('verified the ' + kind + ' update inside the earlier reader');
+    assert.equal(fs.statSync(file).size, feed.files[kind].size);
     report.sha256 = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    assert.equal(report.sha256, feed.files.Setup.sha256);
-    assert.match(fs.readFileSync(file + ':Zone.Identifier', 'utf8'), /^ZoneId=3\s*$/m);
-    report.internetZone = 3;
+    assert.equal(report.sha256, feed.files[kind].sha256);
+    if (portable !== 'portable-build') {
+      assert.match(fs.readFileSync(file + ':Zone.Identifier', 'utf8'), /^ZoneId=3\s*$/m);
+      report.internetZone = 3;
+    }
     if (process.argv.includes('--verify-download')) {
       checkpoint('downloaded the candidate in the preceding public installation and verified its hash, build proof and Internet zone');
+      return;
+    }
+    if (portable) {
+      const workspace = await app.evaluate(({ app }) => process.getBuiltinModule('node:path').join(app.getPath('userData'), 'workspace'));
+      report.savedNote = note;
+      checkpoint('requested restart in the verified portable update');
+      await settings.getByRole('button', { name: 'Restart in updated portable', exact: true }).click();
+      const script = path.join(__dirname, 'observe-portable-restart.ps1');
+      const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-STA', '-File', script], { windowsHide: true, timeout: 95000 });
+      report.portable = JSON.parse(stdout.trim());
+      const saved = JSON.parse(fs.readFileSync(path.join(workspace, 'papers', id + '.json'), 'utf8'));
+      assert.ok(saved.blocks.some(block => block.bookmark && block.notes?.some(item => item.body === note)));
+      if (report.portable.result === 'requires Windows user confirmation') {
+        assert.equal(portable, 'portable-public');
+        if (!page.isClosed()) {
+          report.readerGuidance = await settings.getByText(/Check the Windows taskbar for a confirmation/).innerText();
+        }
+      } else {
+        assert.equal(report.portable.version, feed.version);
+        assert.equal(report.portable.restoredNote, true);
+      }
+      checkpoint(report.portable.result);
       return;
     }
     // Observe the real operating-system handoff without answering any system dialog.
@@ -150,7 +183,7 @@ async function run() {
   } finally {
     const reader = app.process();
     if (reader.exitCode === null && reader.signalCode === null) {
-      if (onClose) {
+      if (onClose || portable) {
         // The reader can still own ShellExecute while SmartScreen waits. Its
         // renderer and GPU processes inherit Playwright pipes on Windows.
         const taskkill = path.join(process.env.SystemRoot, 'System32', 'taskkill.exe');

@@ -2008,7 +2008,7 @@ function App() {
     }
     catch (cause) { setError(cause.message); }
   }
-  async function finishUpdateDownload() {
+  async function finishUpdateDownload(action) {
     if (!updateActionAvailable || busy || usingUpdate) return;
     const tag = updateInfo.tag;
     setError(current => current === updateAction?.message ? '' : current);
@@ -2021,8 +2021,10 @@ function App() {
       if (!await saveReadingStateBeforeClose()) throw new Error('Save the latest paper changes before continuing with the update.');
       if (updateInfo.canCloseForPortable) {
         showAction('Checking the portable update before closing PaperBridge…');
-        await api.closeForPortableUpdate(tag);
-        showAction('Closing PaperBridge. Open the selected update in File Explorer.');
+        const openNow = action === 'restartPortable';
+        await api.closeForPortableUpdate(tag, openNow);
+        showAction(openNow ? 'Opening the portable update. Check the Windows taskbar for a confirmation.'
+          : 'Closing PaperBridge. Open the selected update in File Explorer.');
         return;
       }
       scheduleSetup('');
@@ -4506,7 +4508,7 @@ function App() {
           onUse: useRecommendedModel, onRecommendation: model => { setPullModel(model.id); downloadModel(model.id, model); } }}
         openAITools={{ ...openAIState, onKeyStatus: refreshOpenAIKeyStatus, onSaveKey: saveOpenAIKey, onRemoveKey: removeOpenAIKey, onConsent: setOpenAIConsent, onRefresh: refreshOpenAIModels }}
         hardwareTools={{ hardware, mineruRuntime, checking: checkingHardware, onCheck: checkHardware, error: hardwareError }}
-        updates={{ version: appVersion, checking: checkingUpdates, status: updateStatus, availableVersion: updateInfo?.latestVersion, downloadLabel: updateButtonLabel, downloadInApp: updateInfo?.downloadInApp, filePhase, fileMessage, portableHandoff: updateInfo?.canCloseForPortable, readySetupTag, setupOnClose, onScheduleSetup: scheduleSetup, onUseUpdate: updateActionAvailable ? finishUpdateDownload : null, updateActionLabel, updateActionBusy: Boolean(busy || usingUpdate), onDownload: downloadUpdate, onViewRelease: openUpdateRelease, onSkip: skipUpdate, onCheck: () => checkForUpdates(false) }} />}
+        updates={{ version: appVersion, checking: checkingUpdates, status: updateStatus, availableVersion: updateInfo?.latestVersion, downloadLabel: updateButtonLabel, downloadInApp: updateInfo?.downloadInApp, filePhase, fileMessage, portableHandoff: updateInfo?.canCloseForPortable, readySetupTag, setupOnClose, onScheduleSetup: scheduleSetup, onUseUpdate: updateActionAvailable ? finishUpdateDownload : null, onRestartPortable: updateActionAvailable && updateInfo?.canCloseForPortable ? () => finishUpdateDownload('restartPortable') : null, updateActionLabel, updateActionBusy: Boolean(busy || usingUpdate), onDownload: downloadUpdate, onViewRelease: openUpdateRelease, onSkip: skipUpdate, onCheck: () => checkForUpdates(false) }} />}
       {modal === 'glossary' && <SavedTerminology glossary={glossary} saving={glossarySaving} error={glossaryError} onRemove={removeTerm} />}
       {modal === 'library' && <LibraryView entries={library} query={libraryDialogSearch} setQuery={setLibraryDialogSearch} loadPaper={loadPaper} setModal={setModal} busy={Boolean(busy)} onEditLabel={editLibraryLabel} persistenceWarning={libraryPersistenceWarning} />}
       {modal === 'libraryLabel' && libraryEdit && <LibraryLabelEditor key={libraryEdit.id} item={libraryEdit} onSave={saveLibraryLabel} onSaved={returnToLibrary} onCancel={returnToLibrary} />}

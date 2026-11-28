@@ -54,7 +54,7 @@ let closeReady = false;
 let closeRequested = false;
 let closeListenerReady = false;
 let quitAfterClose = false;
-let portableUpdateToReveal = null;
+let pendingPortableUpdate = null;
 let pendingLaunchVersion = '';
 let showingLaunchVersion = false;
 let closeTimer = null;
@@ -106,6 +106,11 @@ async function askAboutSlowClose() {
   } finally { if (closePrompt === controller) closePrompt = null; }
 }
 
+function settleQuitWork() {
+  if (setupOperation) setupManager.cancel();
+  return Promise.allSettled([setupOperation, ...finishingBundles]);
+}
+
 function finishClose() {
   closeReady = true;
   closeRequested = false;
@@ -122,14 +127,14 @@ function requestRendererClose(quitting = false, { waitForSave = false } = {}) {
     if (!closeTimer && !requireConfirmedClose) void askAboutSlowClose();
     return;
   }
-  if (window.webContents.isCrashed()) { portableUpdateToReveal = null; finishClose(); return; }
+  if (window.webContents.isCrashed()) { pendingPortableUpdate = null; finishClose(); return; }
   closeRequested = true;
   if (closeListenerReady) window.webContents.send('paperbridge:prepare-close');
   if (!requireConfirmedClose) closeTimer = setTimeout(askAboutSlowClose, 10_000);
 }
 
 function cancelRendererClose() {
-  portableUpdateToReveal = null;
+  pendingPortableUpdate = null;
   closeRequested = false;
   quitAfterClose = false;
   requireConfirmedClose = false;
@@ -185,7 +190,7 @@ function registerHandlers() {
     const owner = window;
     if (!owner || owner.isDestroyed() || event.sender !== owner.webContents ||
         event.senderFrame !== owner.webContents.mainFrame || !closeRequested) return;
-    const pending = portableUpdateToReveal;
+    const pending = pendingPortableUpdate;
     if (pending || setupTag) {
       // The download can change while the renderer is saving the last edits.
       requireConfirmedClose = true;
@@ -193,9 +198,26 @@ function registerHandlers() {
       owner.setEnabled(false);
       try {
         if (pending) {
+          if (pending.openNow && (setupOperation || finishingBundles.size)) await settleQuitWork();
           await updateFiles.verifiedFile(pending.tag);
-          if (pending !== portableUpdateToReveal || availableDownload?.tag !== pending.tag || !updateFiles.matches(availableDownload)) {
+          if (pending !== pendingPortableUpdate || availableDownload?.tag !== pending.tag || !updateFiles.matches(availableDownload)) {
             throw new Error('The available update changed.');
+          }
+          if (pending.openNow) {
+            // The outer portable launcher starts a new reader for the same profile.
+            // Keep this saved window visible while the Windows shell asks for confirmation.
+            app.releaseSingleInstanceLock();
+            try {
+              const message = await shell.openPath(pending.filename);
+              if (message) throw new Error(message);
+            } catch (error) {
+              if (app.requestSingleInstanceLock({ version: app.getVersion() })) {
+                cancelRendererClose();
+                return 'Windows did not open the portable update. ' + error.message + ' You can try again or show the file in Explorer.';
+              }
+              // Another reader already owns this saved profile.
+            }
+            pendingPortableUpdate = null;
           }
         } else {
           await openCurrentInstaller(event, setupTag);
@@ -250,7 +272,7 @@ function registerHandlers() {
   });
   ipcMain.handle('updates:reveal', (_event, tag) => updateFiles.show(tag));
   ipcMain.handle('updates:install', openCurrentInstaller);
-  ipcMain.handle('updates:close-for-portable', async (event, tag) => {
+  ipcMain.handle('updates:close-for-portable', async (event, tag, openNow = false) => {
     const version = /^windows-v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
     const candidate = availableDownload;
     if (!version || !app.isPackaged || !process.env.PORTABLE_EXECUTABLE_FILE || event.sender !== window?.webContents ||
@@ -260,7 +282,7 @@ function registerHandlers() {
     }
     const filename = await updateFiles.verifiedFile(tag);
     if (availableDownload?.tag !== tag || !updateFiles.matches(availableDownload)) throw new Error('The available update changed.');
-    portableUpdateToReveal = { tag, filename };
+    pendingPortableUpdate = { tag, filename, openNow: openNow === true };
     requestRendererClose(true, { waitForSave: true });
   });
   ipcMain.handle('updates:cancel-download', (_event, tag) => {
@@ -717,7 +739,7 @@ function createWindow() {
     activeImportArchive = null;
     activeBundle = null;
     discardPendingResults();
-    if (closeRequested) { portableUpdateToReveal = null; finishClose(); return; }
+    if (closeRequested) { pendingPortableUpdate = null; finishClose(); return; }
     const generation = processLosses;
     void dialog.showMessageBox(owner, {
       type: 'error', title: 'PaperBridge reader stopped', message: 'The reader closed unexpectedly.',
@@ -806,8 +828,8 @@ async function startApp() {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow().catch(showStartupError); });
 }
 function openPortableUpdateFolder() {
-  const { filename } = portableUpdateToReveal;
-  portableUpdateToReveal = null;
+  const { filename } = pendingPortableUpdate;
+  pendingPortableUpdate = null;
   window?.hide();
   app.releaseSingleInstanceLock();
   // Explorer must own the selection request after the last reader window exits.
@@ -836,12 +858,11 @@ app.on('before-quit', event => {
     event.preventDefault();
     if (!waitingForQuitWork) {
       waitingForQuitWork = true;
-      if (setupOperation) setupManager.cancel();
-      void Promise.allSettled([setupOperation, ...finishingBundles]).then(() => { waitingForQuitWork = false; app.quit(); });
+      void settleQuitWork().then(() => { waitingForQuitWork = false; app.quit(); });
     }
     return;
   }
-  if (portableUpdateToReveal) {
+  if (pendingPortableUpdate) {
     event.preventDefault();
     openPortableUpdateFolder();
     return;

@@ -234,7 +234,19 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Close and show portable update', exact: true }).waitFor();
-    await page.getByText('PaperBridge saves your work and closes. Double-click the selected update in File Explorer.').waitFor();
+    const restartPortable = page.getByRole('button', { name: 'Restart in updated portable', exact: true });
+    await restartPortable.waitFor();
+    await app.evaluate(({ app, shell }) => {
+      shell.openPath = async filename => {
+        global.__portableOpen = { filename, locked: app.hasSingleInstanceLock() };
+        return 'Windows confirmation was cancelled.';
+      };
+    });
+    await restartPortable.click();
+    await page.getByText(/PaperBridge kept this window open.*Windows did not open the portable update/).waitFor();
+    assert.deepEqual(await app.evaluate(() => global.__portableOpen), { filename: savedFile, locked: false });
+    assert.equal(await app.evaluate(({ app }) => app.hasSingleInstanceLock()), true);
+    assert.ok(await restartPortable.isEnabled());
     assert.equal(await page.getByRole('checkbox', { name: /Setup when I close/ }).count(), 0);
     await page.keyboard.press('Escape');
     const revealReceipt = path.join(workspace, 'portable-reveal.json');

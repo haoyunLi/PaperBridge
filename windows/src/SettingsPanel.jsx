@@ -155,7 +155,8 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
         <label className="settings-checkbox"><input type="checkbox" disabled={settings.autoCheckUpdates === false} checked={settings.autoDownloadUpdates === true} onChange={event => onSettings({ autoDownloadUpdates: event.target.checked })} />Download new Windows releases in the background</label>
         <div className="row">
           <button className="button outline" ref={checkUpdateButton} disabled={updates.checking} onClick={updates.onCheck}><RefreshCw size={14} />Check now</button>
-          {updates.onUseUpdate && <button className="button blue" disabled={updates.updateActionBusy} onClick={updates.onUseUpdate}>{updates.updateActionLabel}</button>}
+          {updates.onRestartPortable && <button className="button blue" disabled={updates.updateActionBusy} onClick={updates.onRestartPortable}>Restart in updated portable</button>}
+          {updates.onUseUpdate && <button className={updates.onRestartPortable ? 'button outline' : 'button blue'} disabled={updates.updateActionBusy} onClick={updates.onUseUpdate}>{updates.updateActionLabel}</button>}
           {updates.downloadLabel && <button className={updates.onUseUpdate || updates.filePhase === 'downloading' ? 'button outline' : 'button blue'} onClick={updates.onDownload}>{updates.downloadLabel}</button>}
           {updates.availableVersion && <button className="button outline" onClick={updates.onViewRelease}>View Windows {updates.availableVersion} release</button>}
           {updates.availableVersion && <button className="button ghost" disabled={updates.updateActionBusy} onClick={event => updates.onSkip(event, checkUpdateButton.current)}>Skip this version</button>}
@@ -163,7 +164,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
         {updates.status && <p role="status">{updates.status}</p>}
         {updates.fileMessage && <p role="status">{updates.fileMessage}</p>}
         {updates.readySetupTag && <label className="settings-checkbox"><input type="checkbox" checked={updates.setupOnClose === updates.readySetupTag} disabled={updates.updateActionBusy} onChange={event => updates.onScheduleSetup(event.target.checked ? updates.readySetupTag : '')} />Open Windows {updates.availableVersion} Setup when I close PaperBridge</label>}
-        {updates.filePhase === 'ready' && updates.portableHandoff && <p>PaperBridge saves your work and closes. Double-click the selected update in File Explorer.</p>}
+        {updates.filePhase === 'ready' && updates.portableHandoff && <p>Restart opens the downloaded copy after saving your work. Windows may ask for confirmation. To move the file yourself, choose Close and show portable update.</p>}
         {updates.filePhase === 'ready' && !updates.onUseUpdate && <p>Show the file in File Explorer, then close PaperBridge before opening the new version.</p>}
         {updates.downloadLabel && !updates.downloadInApp && <p>The download button opens GitHub in your browser.</p>}
       </Group><Group title="Update verification">
