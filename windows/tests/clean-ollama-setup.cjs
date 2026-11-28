@@ -53,6 +53,8 @@ async function run() {
     args: ['--user-data-dir=' + path.join(workspace, 'profile')], env: { ...process.env, PAPERBRIDGE_WORKSPACE: workspace } });
   let app = await launch(), page, heartbeat;
   try {
+    report.installedVersion = await app.evaluate(({ app }) => app.getVersion());
+    assert.equal(report.installedVersion, report.release);
     page = await app.firstWindow();
     page.setDefaultTimeout(45000);
     heartbeat = setInterval(async () => {

@@ -31,7 +31,7 @@ jobs:
             $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
             $installer = (Resolve-Path "release/PaperBridge-Windows-$version-x64-Setup.exe").Path
           } else {
-            $feed = Invoke-RestMethod 'https://raw.githubusercontent.com/haoyunLi/PaperBridge/windows/desktop-app/windows/latest-release.json'
+            $feed = Get-Content -LiteralPath latest-release.json -Raw | ConvertFrom-Json
             $version = $feed.version
             if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
             $name = "PaperBridge-Windows-$version-x64-Setup.exe"
