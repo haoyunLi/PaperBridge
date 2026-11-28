@@ -1,4 +1,5 @@
 const RELEASE_FEED = 'https://raw.githubusercontent.com/haoyunLi/PaperBridge/windows/desktop-app/windows/latest-release.json';
+const BRANCH_FEED = 'https://api.github.com/repos/haoyunLi/PaperBridge/contents/windows/latest-release.json?ref=windows%2Fdesktop-app';
 const RELEASES_API = 'https://api.github.com/repos/haoyunLi/PaperBridge/releases?per_page=100';
 const RELEASE_TAG = /^windows-v(\d+\.\d+\.\d+)$/;
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -82,13 +83,17 @@ function releaseFromFeed(feed, currentVersion) {
   return result;
 }
 
-async function checkWindowsRelease(currentVersion, fetchImpl = fetch) {
-  try {
-    const feed = await fetchImpl(RELEASE_FEED, {
-      headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(6000)
-    });
-    if (feed.ok) return releaseFromFeed(await feed.json(), currentVersion);
-  } catch { /* The release API can also serve installations that cannot reach the static feed. */ }
+async function checkWindowsRelease(currentVersion, fetchImpl = fetch, manual = false) {
+  // GitHub's static CDN can serve the previous feed for several minutes after publication.
+  for (const url of manual ? [BRANCH_FEED, RELEASE_FEED] : [RELEASE_FEED]) {
+    try {
+      const feed = await fetchImpl(url, {
+        headers: { Accept: url === BRANCH_FEED ? 'application/vnd.github.raw+json' : 'application/json',
+          'User-Agent': 'PaperBridge-Windows/' + currentVersion }, redirect: 'error', signal: AbortSignal.timeout(6000)
+      });
+      if (feed.ok) return releaseFromFeed(await feed.json(), currentVersion);
+    } catch { /* Try the next public source when the endpoint or its data is unavailable. */ }
+  }
   const response = await fetchImpl(RELEASES_API, {
     headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': `PaperBridge-Windows/${currentVersion}` },
     signal: AbortSignal.timeout(10000)
@@ -104,8 +109,9 @@ function validatedCache(record, currentVersion, time) {
   return result ? { result, lastCheckAt: record.lastCheckAt } : null;
 }
 
-function createUpdateChecker({ store, currentVersion, checkRelease = checkWindowsRelease, now = Date.now }) {
+function createUpdateChecker({ store, currentVersion, checkRelease = (version, manual) => checkWindowsRelease(version, fetch, manual), now = Date.now }) {
   let activeCheck = null;
+  let activeManual = false;
   let memoryCache = null;
   return function checkUpdates(automatic = false) {
     const version = currentVersion();
@@ -121,9 +127,13 @@ function createUpdateChecker({ store, currentVersion, checkRelease = checkWindow
       return Promise.resolve(cached.result.status === 'available' ? { ...cached.result, fromCache: true }
         : { status: 'skipped', currentVersion: version });
     }
+    if (!automatic && activeCheck && !activeManual) {
+      return activeCheck.catch(() => {}).then(() => checkUpdates(false));
+    }
     if (!activeCheck) {
+      activeManual = !automatic;
       activeCheck = Promise.resolve()
-        .then(() => checkRelease(version))
+        .then(() => checkRelease(version, !automatic))
         .then(value => {
           const result = value?.status === 'unpublished' ? { status: 'unpublished', currentVersion: version }
             : ['available', 'current'].includes(value?.status) && releaseResult(value.tag, value.installerName, version, value.portableName, value.files);

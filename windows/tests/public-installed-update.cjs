@@ -71,7 +71,7 @@ async function run() {
     // Only discovery is supplied. Chromium downloads the real Setup and the app checks its public proof.
     await app.evaluate((_electron, feed) => {
       const original = global.fetch;
-      global.fetch = (url, options) => String(url).endsWith('/windows/latest-release.json') ? Promise.resolve(Response.json(feed)) : original(url, options);
+      global.fetch = (url, options) => new URL(url).pathname.endsWith('/windows/latest-release.json') ? Promise.resolve(Response.json(feed)) : original(url, options);
     }, feed);
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Updates', exact: true }).click();

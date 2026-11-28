@@ -204,6 +204,8 @@ async function run() {
     assert.equal(await evaluateLocator(action('Reflow at Full Sentences'), node => node === document.activeElement), true);
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
+    assert.equal(await evaluateLocator(action('Generate New Translation'), node => node === document.activeElement), true);
+    await page.keyboard.press('ArrowDown');
     assert.equal(await evaluateLocator(action('Edit or Split...'), node => node === document.activeElement), true);
     await page.keyboard.press('Escape');
     await closed();
@@ -338,7 +340,7 @@ async function run() {
 
     stage('cancel explicit retry and preserve prior output');
     mode = 'hold';
-    await bodyAction(1, 'Translate This Paragraph');
+    await bodyAction(1, 'Generate New Translation');
     await waitFor(() => heldResponse, 'held explicit retry');
     for (const number of [1, 3, 70]) {
       assert.equal(await block(number).getByRole('button', { name: number === 3 ? 'Heading actions' : 'Paragraph actions', exact: true }).isDisabled(), true);
@@ -357,7 +359,7 @@ async function run() {
     assert.equal(readPaper().blocks[0].status, 'ok');
     stage('failed retry and recovery');
     mode = 'failure';
-    await bodyAction(1, 'Translate This Paragraph');
+    await bodyAction(1, 'Generate New Translation');
     await waitFor(() => readPaper().blocks[0].status === 'failed', 'failed explicit retry persisted');
     assert.equal(readPaper().blocks[0].translation, successful, 'failed retry keeps the old saved translation');
     const failedRetry = block(1).getByRole('button', { name: 'Retry this paragraph', exact: true });

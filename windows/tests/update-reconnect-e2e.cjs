@@ -32,7 +32,7 @@ async function run() {
       global.probeNetwork = { offline: true, attempts: 0, successful: 0 };
       global.fetch = async (url, options) => {
         const target = String(url);
-        if (!target.endsWith('/windows/latest-release.json') && !target.startsWith('https://api.github.com/repos/haoyunLi/PaperBridge/releases')) return original(url, options);
+        if (!new URL(target).pathname.endsWith('/windows/latest-release.json') && !target.startsWith('https://api.github.com/repos/haoyunLi/PaperBridge/releases')) return original(url, options);
         const net = global.probeNetwork;
         net.attempts++;
         if (net.offline) {
@@ -44,7 +44,7 @@ async function run() {
           if (response.ok) net.successful++;
           return response;
         }
-        if (target.endsWith('/windows/latest-release.json')) return new Response(null, { status: 404 });
+        if (new URL(target).pathname.endsWith('/windows/latest-release.json')) return new Response(null, { status: 404 });
         net.successful++;
         return Response.json([{ tag_name: 'windows-v' + offered, draft: false, prerelease: false,
           assets: [{name: 'PaperBridge-Windows-' + offered + '-x64-Setup.exe', state: 'uploaded'}] }]);

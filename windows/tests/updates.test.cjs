@@ -80,6 +80,28 @@ test('public release feed discovers both verified editions without calling the r
   assert.equal((await checkWindowsRelease('0.3.0', fetchFeed)).status, 'current');
 });
 
+test('Check now reads the verified branch feed and falls back when the Contents API is unavailable', async () => {
+  const canonical = 'https://api.github.com/repos/haoyunLi/PaperBridge/contents/windows/latest-release.json?ref=windows%2Fdesktop-app';
+  for (const [response, expectedVersion] of [
+    [Response.json(feed), '0.3.0'],
+    [new Response(null, { status: 403 }), '0.2.0'],
+    [Response.json({ version: '0.3.0' }), '0.2.0']
+  ]) {
+    const urls = [];
+    const result = await checkWindowsRelease('0.2.0', async (url, options) => {
+      urls.push(url);
+      if (url === canonical) {
+        assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
+        return response;
+      }
+      assert.equal(url, feedUrl);
+      return Response.json({ ...feed, version: '0.2.0' });
+    }, true);
+    assert.deepEqual(urls, expectedVersion === '0.3.0' ? [canonical] : [canonical, feedUrl]);
+    assert.equal(result.latestVersion, expectedVersion);
+  }
+});
+
 test('unavailable or malformed feeds fall back to the official release API', async () => {
   for (const bad of [new Error('offline'), null, { version: '../escape', files: feed.files },
     { ...feed, files: { Setup: feed.files.Setup } }, { ...feed, files: { ...feed.files, Portable: { size: -1, sha256: 'x' } } }]) {

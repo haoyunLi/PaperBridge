@@ -146,6 +146,27 @@ test('disabled automatic checks remain disabled, manual checks refresh, and over
   assert.equal((await checker(true)).status, 'skipped');
 });
 
+test('two manual checks during a background check share one fresh branch lookup', async () => {
+  const store = memoryStore();
+  let finishBackground;
+  const calls = [];
+  const checker = createUpdateChecker({ store, currentVersion: () => '0.2.0', now: () => initialTime,
+    checkRelease: (version, manual) => {
+      calls.push(manual);
+      if (manual) return release(version);
+      return new Promise(resolve => { finishBackground = resolve; });
+    } });
+  const background = checker(true);
+  const first = checker(false), second = checker(false);
+  await Promise.resolve();
+  assert.deepEqual(calls, [false]);
+  finishBackground({ status: 'unpublished', currentVersion: '0.2.0' });
+  assert.equal((await background).status, 'unpublished');
+  assert.deepEqual(await first, await second);
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(store.updateCheckState().release.tag, identity.tag);
+});
+
 test('malformed live release data is never persisted as a successful check', async () => {
   const store = memoryStore();
   const checker = createUpdateChecker({ store, currentVersion: () => '0.2.0', now: () => initialTime,

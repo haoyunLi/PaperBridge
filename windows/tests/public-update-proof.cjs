@@ -48,7 +48,7 @@ async function run() {
             const original = global.fetch;
             global.proofFetches = 0;
             global.fetch = (url, options) => {
-              if (String(url).endsWith('/windows/latest-release.json')) return Promise.resolve(Response.json(feed));
+              if (new URL(url).pathname.endsWith('/windows/latest-release.json')) return Promise.resolve(Response.json(feed));
               if (String(url).endsWith('-provenance.json')) {
                 global.proofFetches++;
                 if (offline) throw new Error('Offline after restart');

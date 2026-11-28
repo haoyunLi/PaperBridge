@@ -43,7 +43,7 @@ async function run() {
       const originalFetch = global.fetch;
       global.__updateReleaseCalls = 0;
       global.fetch = (url, options) => {
-        if (String(url).endsWith('/windows/latest-release.json')) return Promise.resolve(new Response(null, { status: 404 }));
+        if (new URL(url).pathname.endsWith('/windows/latest-release.json')) return Promise.resolve(new Response(null, { status: 404 }));
         if (String(url) === 'https://api.github.com/repos/haoyunLi/PaperBridge/releases?per_page=100') {
           global.__updateReleaseCalls++;
           return Promise.resolve(new Response(JSON.stringify([{ tag_name: fixture.tag, draft: false, prerelease: false,
@@ -131,7 +131,7 @@ async function run() {
       const feed = { version: identity.tag.slice('windows-v'.length), files: { Setup: asset, Portable: asset } };
       const originalFetch = global.fetch;
       global.fetch = (url, options) => {
-        if (String(url).endsWith('/windows/latest-release.json')) return Promise.resolve(Response.json(feed));
+        if (new URL(url).pathname.endsWith('/windows/latest-release.json')) return Promise.resolve(Response.json(feed));
         if (String(url).endsWith('-provenance.json')) return Promise.resolve(new Response(null, { status: 404 }));
         if (String(url).startsWith('https://api.github.com/')) return Promise.resolve(new Response(null, { status: 403 }));
         return originalFetch(url, options);

@@ -104,10 +104,10 @@ export default function ReaderBlockActions({ block, busy, structured, canMergePr
   return <div className={`reader-block-actions ${heading ? 'heading-actions' : ''}`} onClick={event => event.stopPropagation()}>
     {heading && canTranslate && block.status !== 'ok' && displayMode !== 'source' &&
       <button type="button" className="reader-heading-translate" title={block.status === 'failed' ? 'Retry heading' : 'Translate heading'}
-        disabled={Boolean(busy)} onClick={onTranslate}>{block.status === 'failed' ? 'Retry Heading' : 'Translate Heading'}</button>}
+        disabled={Boolean(busy)} onClick={() => onTranslate()}>{block.status === 'failed' ? 'Retry Heading' : 'Translate Heading'}</button>}
     {!heading && canTranslate && block.status === 'failed' &&
       <button type="button" className="mini-action reader-paragraph-retry" title="Retry this paragraph" aria-label="Retry this paragraph"
-        disabled={Boolean(busy)} onClick={onTranslate}><RotateCw size={15} aria-hidden="true" /></button>}
+        disabled={Boolean(busy)} onClick={() => onTranslate()}><RotateCw size={15} aria-hidden="true" /></button>}
     <button type="button" className={`mini-action ${block.bookmark ? 'bookmarked' : ''}`} title={heading ? 'Bookmark heading' : 'Bookmark'}
       aria-label={heading ? 'Bookmark heading' : 'Bookmark'} aria-pressed={Boolean(block.bookmark)} onClick={onBookmark}>
       <Bookmark size={15} fill={block.bookmark ? 'currentColor' : 'none'} aria-hidden="true" />
@@ -151,6 +151,8 @@ export default function ReaderBlockActions({ block, busy, structured, canMergePr
       {heading
         ? <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(block.resource)} onClick={() => choose(onExplain)}>Explain Heading</button>
         : canTranslate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onTranslate)}>Translate This Paragraph</button>}
+      {!heading && canTranslate && block.status === 'ok' && <button type="button" role="menuitem" tabIndex={-1}
+        onClick={() => choose(() => onTranslate(true))}>Generate New Translation</button>}
       <button type="button" role="menuitem" tabIndex={-1} disabled={structureDisabled} onClick={() => choose(onEdit)}>{heading ? 'Edit or Split' : 'Edit or Split...'}</button>
       {!heading && <div role="separator" />}
       <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(structureDisabled || !canMergePrevious)} onClick={() => choose(onMergePrevious)}>Merge with Previous</button>

@@ -1,5 +1,9 @@
 # Windows AMD 真机回归
 
+## 重复翻译同一段
+
+在 RX 7800 XT 上对同一段连续点两次「Translate This Paragraph」。0.2.157 第二次又发送了一次 Ollama 请求；0.2.158 复用成功译文，第二次没有发送模型请求。变更段落模型后重译同一段，会使用新模型。用户也可以从段落菜单选择「Generate New Translation」，主动替换已保存的结果。原生 Mac 1.10.0 在同一句上依次翻译、重复翻译、保存匹配术语后翻译、移除术语后再翻译，四次操作合计发出两次真实 4B 生成请求。本机 Windows 用同一段落和术语逐步计数，分别发送 1、0、1、0 次请求，再点「Generate New Translation」发送 1 次，随后普通重译再次为 0。[Mac 模型请求记录](https://github.com/haoyunLi/PaperBridge/actions/runs/46154884528) · [Windows 段落操作回归](tests/reader-actions-e2e.cjs) · [术语变更回归](tests/terminology-e2e.cjs)
+
 ## 中文选词译回英文
 
 在 RX 7800 XT 上把 Reader 的原文设为简体中文、译文设为英文。0.2.156 的 4B 将十二克样品的「质量」译为 `weight`，也把选区「置信区间」以外的 95% 带入译文。0.2.157 的打包版使用同一权重，两轮均能把样品质量译为 `mass`、论文质量译为 `quality`。功率、电流和样本量分别得到 `power`、`Current` 和 `sample size`。四处用鼠标双击，两处用鼠标拖选。

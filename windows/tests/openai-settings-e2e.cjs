@@ -105,6 +105,17 @@ async function run() {
     assert.match(requests[0].system, /Document title.*Welcome to PaperBridge/);
     assert.match(requests[0].system, /Use concise academic Chinese/);
 
+    const repeatBlock = page.locator('#block-4');
+    const translateParagraph = async () => {
+      await repeatBlock.getByRole('button', { name: 'Paragraph actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
+      await page.locator('.reader-list').getByText(/Translation pass finished/).waitFor();
+    };
+    await translateParagraph();
+    await repeatBlock.locator('.translation-text.done').filter({ hasText: '在线测试译文' }).waitFor();
+    await translateParagraph();
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2, 'the same successful paragraph must not send a duplicate online request');
+
     await app.evaluate(({ ipcMain }) => {
       globalThis.__paperBridgeOpenAIRequests = [];
       ipcMain.removeHandler('openai:generate');

@@ -1470,6 +1470,7 @@ function App() {
   const libraryMetadataRequest = useRef(0);
   const [selection, setSelection] = useState(null);
   const [lookupCache, setLookupCache] = useState(() => new Map());
+  const paragraphTranslations = useRef(new Map());
   const [lookupFeedback, setSelectionLookup] = useState({ status: '', error: '' });
   const [explanationLanguage, setExplanationLanguage] = useState('English');
   const [noteDraft, setNoteDraft] = useState('');
@@ -3048,21 +3049,34 @@ function App() {
   function matchingTerms(text, from = settings.sourceLanguage, to = settings.targetLanguage) {
     return matchingGlossaryTerms(glossary, text, from, to);
   }
-  function translateMarkupSpans(excerpt, config, translationModel, instructions, token) {
+  async function translateParagraphPart(config, model, prompt, instructions, token, markup, validate, refreshCache) {
+    // A fresh request with the same fields would send the same source and terminology.
+    const key = await sha256(JSON.stringify([aiCacheNamespace(config), model, instructions, prompt, markup]));
+    requireActiveTask(token);
+    const cache = refreshCache || paragraphTranslations.current;
+    if (!refreshCache && cache.has(key)) return cache.get(key);
+    const result = validate(await generate(model, prompt, instructions, token));
+    // A failed or interrupted translation must remain eligible for a real retry.
+    cache.set(key, result);
+    if (cache.size > 1024) cache.delete(cache.keys().next().value);
+    return result;
+  }
+  function translateMarkupSpans(excerpt, config, translationModel, instructions, token, refreshCache) {
     return translateAroundMarkup(excerpt, async selection => {
       const prompt = strictSelectionTranslationPrompt(selection, config.sourceLanguage, config.targetLanguage,
         matchingTerms(selection, config.sourceLanguage, config.targetLanguage));
-      const result = await generate(translationModel, prompt, instructions, token);
-      if (isLikelyOverexpandedSelection(result, selection)) throw new Error('The model expanded the excerpt instead of translating it.');
-      return excerpt.standaloneLabel ? result.replace(/[&\\[\]]/g, char => '&#' + char.codePointAt(0) + ';') : result;
+      return translateParagraphPart(config, translationModel, prompt, instructions, token, Boolean(excerpt.standaloneLabel), result => {
+        if (isLikelyOverexpandedSelection(result, selection)) throw new Error('The model expanded the excerpt instead of translating it.');
+        return excerpt.standaloneLabel ? result.replace(/[&\\[\]]/g, char => '&#' + char.codePointAt(0) + ';') : result;
+      }, refreshCache);
     });
   }
-  function retryBlock(id) {
+  function retryBlock(id, regenerate = false) {
     if (!paperRef.current || busy || taskRef.current) return;
     if (translationSetup && !verbatimTranslationIDs.has(id)) { openTaskSetup(translationSetup); return; }
-    void translateBlocks([id], { retryId: id });
+    void translateBlocks([id], { retryId: id, regenerate });
   }
-  async function translateBlocks(ids, { sharedFull = false, retryId = null } = {}) {
+  async function translateBlocks(ids, { sharedFull = false, retryId = null, regenerate = false } = {}) {
     if (!paperRef.current || busy || taskRef.current) return;
     const token = startTask('Translating paragraphs…');
     const references = referenceBlockIds(paperRef.current.blocks);
@@ -3097,6 +3111,8 @@ function App() {
         setBusy({ label: `Translating block ${block.id} · ${index + 1} of ${total}` });
         setProgress({ done: index, total, failed });
         try {
+          // Publish refreshed chunks together so a cancelled replacement leaves the previous result reusable.
+          const refreshCache = block.id === retryId && (regenerate || block.status === 'failed') ? new Map(paragraphTranslations.current) : null;
           const marker = pdfFootnoteMarker(block);
           const source = block.sourceMarkdown || block.text.slice(marker.length);
           const protectedBlock = protectStructuredMarkdown(source, { boundLinks: Boolean(block.sourceMarkdown) });
@@ -3113,25 +3129,29 @@ function App() {
                 continue;
               }
               if (protectedBlock.standaloneLabel && parts.length === 1) {
-                translated.push(await translateMarkupSpans(protectedBlock, config, translationModel, instructions, token));
+                translated.push(await translateMarkupSpans(protectedBlock, config, translationModel, instructions, token, refreshCache));
                 continue;
               }
               const prompt = promptForPart(part, config.sourceLanguage, config.targetLanguage, matchingTerms(part));
-              const answer = await generate(translationModel, prompt, instructions, token);
               try {
-                translated.push(tokens.length || block.sourceMarkdown ? restoreMarkdown(answer, tokens) : answer);
+                const result = await translateParagraphPart(config, translationModel, prompt, instructions, token, tokens,
+                  answer => tokens.length || block.sourceMarkdown ? restoreMarkdown(answer, tokens) : answer, refreshCache);
+                translated.push(result);
               } catch (error) {
                 const previouslyRejected = block.status === 'failed' && (block.errorCode === 'PROTECTED_MARKDOWN_CHANGED'
                   || block.error === 'The model changed a protected formula, figure, or link. Retry this block.');
                 if (config.aiProvider !== 'ollama' || !previouslyRejected || error.code !== 'PROTECTED_MARKDOWN_CHANGED') throw error;
                 requireActiveTask(token);
-                translated.push(await translateMarkupSpans({ text: part, tokens }, config, translationModel, instructions, token));
+                translated.push(await translateMarkupSpans({ text: part, tokens }, config, translationModel, instructions, token, refreshCache));
               }
             }
             output = (marker ? marker + ' ' : '') + translated.join(block.sourceMarkdown ? '\n' : ' ');
           }
-          if (!token.cancelled) recordTranslation(block.id, { translation: output, translationMarkdown: block.sourceMarkdown ? output : null,
-            translationLanguage: normalizeOutputLanguage(config), status: 'ok', error: '', errorCode: null });
+          if (!token.cancelled) {
+            if (refreshCache) paragraphTranslations.current = refreshCache;
+            recordTranslation(block.id, { translation: output, translationMarkdown: block.sourceMarkdown ? output : null,
+              translationLanguage: normalizeOutputLanguage(config), status: 'ok', error: '', errorCode: null });
+          }
         } catch (err) {
           if (token.cancelled) break;
           if (isGlobalAIError(config.aiProvider, err.message)) throw err;
@@ -3625,6 +3645,7 @@ function App() {
       const result = await api.clearData(includeArchivedPdfs);
       setArchiveCleanup({ remaining: result?.pendingArchivedPdfs || 0 });
       setLookupCache(new Map());
+      paragraphTranslations.current.clear();
       resetReadingHistory();
       cancelParagraphEdit();
       paperRef.current = null; setPaper(null); setLibrary([]); setLibraryPersistenceWarning(''); setGlossary([]);
@@ -4439,7 +4460,7 @@ function App() {
               : <div className="translation-text" data-block-id={block.id} data-kind="translation">{block.status === 'failed'
                 ? <span className="failure"><AlertCircle size={15} /> {block.error || 'Translation failed for this paragraph.'} <button disabled={!!busy} onClick={event => { event.stopPropagation(); retryBlock(block.id); }}>Retry</button></span>
                 : <div className="pending"><button className="button outline" disabled={!!busy} onClick={event => { event.stopPropagation(); retryBlock(block.id); }}>{translationSetup && !verbatimTranslationIDs.has(block.id) ? 'Set Up Translation' : 'Translate Paragraph'}</button></div>}</div>);
-          return <article id={`block-${block.id}`} key={block.id} className={`block ${block.heading ? 'heading-block' : ''} ${activeBlock === block.id ? 'current' : ''}`} data-block-status={block.status} data-heading-status={block.heading ? block.status : undefined} onClick={() => selectParagraph(block.id)}><div className="block-header"><span><span className="reader-block-number" aria-label={`Block ${block.id}${pageLabel ? `, ${pageLabel}` : ''}`}>{String(block.id).padStart(2, '0')}</span><ReaderSourcePages block={block} onOpen={paper.type === 'pdf' ? openReaderSourcePage : null} />{!block.resource && !referenceIDs.has(block.id) && block.status !== 'ok' && <span className="reader-block-status">{block.status === 'failed' ? 'FAILED' : 'AWAITING TRANSLATION'}</span>}</span><ReaderBlockActions block={block} busy={!!busy} structured={paper.sourceMode === 'mineru'} canMergePrevious={canMergeAt(index - 1)} canMergeNext={canMergeAt(index)} canTranslate={!block.resource && !referenceIDs.has(block.id)} displayMode={displayMode} onBookmark={() => bookmark(block.id)} onExplain={() => selectParagraphForExplanation(block.id)} onTranslate={() => retryBlock(block.id)} onEdit={() => beginEditingBlock(block.id)} onMergePrevious={() => mergeAdjacent(index - 1)} onMergeNext={() => mergeAdjacent(index)} onReflow={() => reflowParagraph(block.id)} /></div>
+          return <article id={`block-${block.id}`} key={block.id} className={`block ${block.heading ? 'heading-block' : ''} ${activeBlock === block.id ? 'current' : ''}`} data-block-status={block.status} data-heading-status={block.heading ? block.status : undefined} onClick={() => selectParagraph(block.id)}><div className="block-header"><span><span className="reader-block-number" aria-label={`Block ${block.id}${pageLabel ? `, ${pageLabel}` : ''}`}>{String(block.id).padStart(2, '0')}</span><ReaderSourcePages block={block} onOpen={paper.type === 'pdf' ? openReaderSourcePage : null} />{!block.resource && !referenceIDs.has(block.id) && block.status !== 'ok' && <span className="reader-block-status">{block.status === 'failed' ? 'FAILED' : 'AWAITING TRANSLATION'}</span>}</span><ReaderBlockActions block={block} busy={!!busy} structured={paper.sourceMode === 'mineru'} canMergePrevious={canMergeAt(index - 1)} canMergeNext={canMergeAt(index)} canTranslate={!block.resource && !referenceIDs.has(block.id)} displayMode={displayMode} onBookmark={() => bookmark(block.id)} onExplain={() => selectParagraphForExplanation(block.id)} onTranslate={regenerate => retryBlock(block.id, regenerate)} onEdit={() => beginEditingBlock(block.id)} onMergePrevious={() => mergeAdjacent(index - 1)} onMergeNext={() => mergeAdjacent(index)} onReflow={() => reflowParagraph(block.id)} /></div>
           {issue && <ReaderQualityWarning issue={issue} onReextract={() => reextractAsNew()} structured={paper.sourceMode === 'mineru'} busy={busy} onEdit={() => beginEditingBlock(block.id)} onCompare={() => compareOriginal(block.page)} />}
           {block.heading ? <>{original}{translation}</> : <ReaderParagraph sourceLanguage={settings.sourceLanguage} targetLanguage={settings.targetLanguage} status={block.status} original={original} translation={translation} />}{blockAnnotationsFor(block.notes, 'reader').length > 0 && <div className="block-notes">{blockAnnotationsFor(block.notes, 'reader').map(note => <p key={note.id}><MessageSquareText size={14} /> <b>{short(note.text, 70)}</b> {note.body}</p>)}</div>}</article>;
         })}{!visibleBlocks.length && (paper.type === 'pdf' && !paper.blocks.length ? <ScanNotice onParse={runMineru} onSetup={() => openSetup()} /> : <Empty title="No matching blocks" body="Try another search term." />)}</div></div>}
