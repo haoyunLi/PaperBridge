@@ -18,7 +18,8 @@ async function run() {
   const executablePath = path.resolve(process.env.PAPERBRIDGE_TEST_EXECUTABLE);
   const feed = JSON.parse(process.env.PAPERBRIDGE_VERIFIED_FEED);
   const onClose = process.env.PAPERBRIDGE_TEST_SETUP_ON_CLOSE === 'true';
-  const report = { from: '0.1.0', to: feed.version, onClose };
+  const report = { from: process.env.PAPERBRIDGE_BASELINE_VERSION, to: feed.version, onClose,
+    ...(process.env.PAPERBRIDGE_BASELINE_SHA256 && { previousPublicSetupSHA256: process.env.PAPERBRIDGE_BASELINE_SHA256 }) };
   const reportFile = path.join(__dirname, '..', 'test-artifacts', 'installed-update.json');
   fs.mkdirSync(path.dirname(reportFile), { recursive: true });
   const checkpoint = stage => { report.stage = stage; fs.writeFileSync(reportFile, JSON.stringify(report, null, 2)); console.log(stage); };
@@ -63,7 +64,6 @@ async function run() {
     await row.locator('.block-notes').getByText(note, { exact: false }).waitFor();
     report.paper = id;
     checkpoint('saved bookmark and note in the installed reader');
-    if (process.argv.includes('--seed-only')) return;
     // A staged release is still waiting for this check before its public feed is promoted.
     // Only discovery is supplied. Chromium downloads the real Setup and the app checks its public proof.
     await app.evaluate((_electron, feed) => {
@@ -84,6 +84,10 @@ async function run() {
     assert.equal(report.sha256, feed.files.Setup.sha256);
     assert.match(fs.readFileSync(file + ':Zone.Identifier', 'utf8'), /^ZoneId=3\s*$/m);
     report.internetZone = 3;
+    if (process.argv.includes('--verify-download')) {
+      checkpoint('downloaded the candidate in the preceding public installation and verified its hash, build proof and Internet zone');
+      return;
+    }
     // Observe the real operating-system handoff without answering any system dialog.
     const trace = path.join(path.dirname(reportFile), 'windows-shell-open.json');
     await app.evaluate(({ shell }, trace) => {

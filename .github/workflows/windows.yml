@@ -383,6 +383,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
     uses: ./.github/workflows/windows-update-handoff.yml
     with:
       release_feed: ${{ needs.verify-public-download.outputs.release_feed }}
