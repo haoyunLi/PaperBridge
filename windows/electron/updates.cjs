@@ -84,15 +84,30 @@ function releaseFromFeed(feed, currentVersion) {
 }
 
 async function checkWindowsRelease(currentVersion, fetchImpl = fetch, manual = false) {
-  // GitHub's static CDN can serve the previous feed for several minutes after publication.
-  for (const url of manual ? [BRANCH_FEED, RELEASE_FEED] : [RELEASE_FEED]) {
+  async function readFeed(url) {
     try {
       const feed = await fetchImpl(url, {
         headers: { Accept: url === BRANCH_FEED ? 'application/vnd.github.raw+json' : 'application/json',
           'User-Agent': 'PaperBridge-Windows/' + currentVersion }, redirect: 'error', signal: AbortSignal.timeout(6000)
       });
-      if (feed.ok) return releaseFromFeed(await feed.json(), currentVersion);
-    } catch { /* Try the next public source when the endpoint or its data is unavailable. */ }
+      if (!feed.ok) return null;
+      const result = releaseFromFeed(await feed.json(), currentVersion);
+      return { result, cacheHit: /\bHIT\b/i.test(feed.headers?.get?.('x-cache') || '') };
+    } catch { return null; }
+  }
+  if (manual) {
+    const branch = await readFeed(BRANCH_FEED);
+    if (branch) return branch.result;
+  }
+  const published = await readFeed(RELEASE_FEED);
+  if (published) {
+    // The static CDN can retain yesterday's feed for several minutes. Avoid
+    // caching a negative answer for a whole day immediately after publication.
+    if (!manual && published.cacheHit && published.result.status === 'current') {
+      const branch = await readFeed(BRANCH_FEED);
+      if (branch?.result.status === 'available') return branch.result;
+    }
+    return published.result;
   }
   const response = await fetchImpl(RELEASES_API, {
     headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': `PaperBridge-Windows/${currentVersion}` },

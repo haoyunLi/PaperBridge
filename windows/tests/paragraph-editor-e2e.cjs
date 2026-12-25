@@ -300,6 +300,10 @@ async function run() {
     // A newer unrelated translation must survive undoing the earlier source edit.
     await page.locator('#block-4').getByRole('button', { name: 'Paragraph actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
+    await page.getByText('Paragraph 4 already has a saved translation.', { exact: true }).waitFor();
+    assert.equal(readPaper().blocks[3].translation, blocks[2].translation);
+    await page.locator('#block-4').getByRole('button', { name: 'Paragraph actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Generate New Translation', exact: true }).click();
     await waitFor(() => readPaper().blocks[3].translation === '编辑后生成且应保留的新译文。', 'unrelated post-edit translation');
     const unrelatedBookmark = page.locator('#block-1').getByRole('button', { name: 'Bookmark', exact: true });
     await unrelatedBookmark.click();

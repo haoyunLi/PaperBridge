@@ -80,6 +80,35 @@ test('public release feed discovers both verified editions without calling the r
   assert.equal((await checkWindowsRelease('0.3.0', fetchFeed)).status, 'current');
 });
 
+test('automatic checks verify a cached negative before storing it for the day', async () => {
+  const canonical = 'https://api.github.com/repos/haoyunLi/PaperBridge/contents/windows/latest-release.json?ref=windows%2Fdesktop-app';
+  for (const [branch, expected] of [
+    [Response.json(feed), 'available'],
+    [new Response(null, { status: 403 }), 'current'],
+    [Response.json({ version: '0.3.0' }), 'current'],
+    [null, 'current']
+  ]) {
+    const urls = [];
+    const result = await checkWindowsRelease('0.2.168', async url => {
+      urls.push(url);
+      if (url === feedUrl) return Response.json({ ...feed, version: '0.2.168' }, { headers: { 'X-Cache': 'HIT' } });
+      if (!branch) throw new Error('offline');
+      return branch;
+    });
+    assert.deepEqual(urls, [feedUrl, canonical]);
+    assert.equal(result.status, expected);
+    if (expected === 'available') assert.equal(result.latestVersion, feed.version);
+  }
+  for (const [version, hit] of [['0.2.168', 'MISS'], ['0.2.0', 'HIT']]) {
+    const urls = [];
+    await checkWindowsRelease(version, async url => {
+      urls.push(url);
+      return Response.json({ ...feed, version: '0.2.168' }, { headers: { 'X-Cache': hit } });
+    });
+    assert.deepEqual(urls, [feedUrl]);
+  }
+});
+
 test('Check now reads the verified branch feed and falls back when the Contents API is unavailable', async () => {
   const canonical = 'https://api.github.com/repos/haoyunLi/PaperBridge/contents/windows/latest-release.json?ref=windows%2Fdesktop-app';
   for (const [response, expectedVersion] of [

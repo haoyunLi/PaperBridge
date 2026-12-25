@@ -19,6 +19,7 @@
 | 在窄窗口写笔记 | Ctrl+Shift+I 切换检查器，Ctrl+Shift+N 聚焦当前选区的笔记。窄窗采用抽屉，保留自动保存和手动重试 | [菜单](tests/edit-menu-e2e.cjs) · [笔记](tests/note-autosave-e2e.cjs) |
 | 快速查词与术语 | 浮窗上下移动，切换解释语言，分别复制选区、译文和解释。换解释语言保留译文，术语变更保留解释，移除术语需确认 | [查词](tests/reader-review-e2e.cjs) · [术语](tests/terminology-e2e.cjs) |
 | 并行查词 | 按选中位置截取上下文，单独取消查词不会停止整篇翻译。云端失败不会自动触发一次额外收费的查词 | [本机实测](tests/live-parallel-lookup.cjs) · [受控云端响应](tests/openai-settings-e2e.cjs) |
+| 单页 PDF 划词 | 从可见文字层按选区位置提取上下文。跨页只发送选段。悬停看翻译和解释语言，选译文时翻转方向 | [PDF 上下文](tests/selection-explanation-context.test.cjs) · [浮窗](tests/reader-review-e2e.cjs) |
 | 预览长文、切换文档 | 长文滚动复用定位信息，避免旧图片解码完成后抢走新位置。重开时区分重复段落和重复选词 | [1,000 段预览](tests/markdown-interaction-e2e.cjs) |
 
 ## 快捷键与更新
@@ -40,6 +41,8 @@
 | 换语言或模型后撤销段落编辑 | 按原模型恢复译文、摘要和全文，保留后来新增的批注。旧输出无法保存时保留编辑和撤销入口 | [段落编辑](tests/paragraph-editor-e2e.cjs) |
 | 保存失败、异常退出、备份损坏 | 相同内容重复保存不覆盖上一份不同的备份。另存最近论文的恢复快照 last-workspace.json，按文档 ID 和版本检查。备份锁定时报告失败 | [存储](tests/storage.test.cjs) · [资料库恢复](tests/library-recovery.test.cjs) |
 | 清除本地数据 | 一并清除最近论文恢复快照。默认保留归档 PDF 副本，可勾选删除。清理中断后保护新导入的文件和原始文件 | [清理中断](tests/archive-cleanup-e2e.cjs) |
+
+自动检查每天至多一次，后台下载需要主动开启。静态清单命中缓存且显示已是当前版本时，0.2.170 会再读取一次发布分支上的清单。手动检查优先读取分支清单，访问受限时回退到公开来源。见[更新检查](tests/updates.test.cjs)和[安装升级](tests/public-installed-update.cjs)。
 
 ## 已保存的结果
 
