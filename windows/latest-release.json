@@ -1,0 +1,13 @@
+{
+  "version": "0.2.174",
+  "files": {
+    "Portable": {
+      "size": 123949215,
+      "sha256": "403b8c880a4c5b74bfc3c0be4b7bbbf02aca6df8c9f9089e334cd7f17b6bfdf1"
+    },
+    "Setup": {
+      "size": 124154098,
+      "sha256": "1dbdaf0b3f7b0d9b3f08d2470d23eba4caa69379bd4da45cc09ff22b862c0a2e"
+    }
+  }
+}

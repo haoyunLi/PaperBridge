@@ -1,0 +1,50 @@
+[
+  {
+    "word": "质量",
+    "sentence": "研究人员用分析天平测量了干燥样品的质量，结果为十二克。",
+    "translations": [
+      "mass"
+    ]
+  },
+  {
+    "word": "质量",
+    "sentence": "两名审稿人一致认为这篇论文的质量很高。",
+    "translations": [
+      "quality"
+    ]
+  },
+  {
+    "word": "功率",
+    "sentence": "该电源的额定功率为二十瓦。",
+    "translations": [
+      "power"
+    ]
+  },
+  {
+    "word": "电流",
+    "sentence": "通过电阻的电流保持在三安培。",
+    "translations": [
+      "current",
+      "electric current",
+      "electric current flow",
+      "electrical current"
+    ]
+  },
+  {
+    "word": "置信区间",
+    "sentence": "估计值的百分之九十五置信区间较宽。",
+    "translations": [
+      "confidence interval"
+    ],
+    "drag": true,
+    "allowStrictRetry": true
+  },
+  {
+    "word": "样本量",
+    "sentence": "作者在收集观测数据之前计算了所需的样本量。",
+    "translations": [
+      "sample size"
+    ],
+    "drag": true
+  }
+]
