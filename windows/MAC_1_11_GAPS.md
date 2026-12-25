@@ -75,4 +75,5 @@
 
 - [Mac 原生测试](https://github.com/haoyunLi/PaperBridge/actions/runs/51778334202/job/160071647431) 读取了经校验的 1.11.0 正式应用菜单和 Swift、WebKit、PDFKit 的样例结果。Windows 的搜索夹具随后补齐了已完成翻译的状态。
 - [Mac 本地模型实测](https://github.com/haoyunLi/PaperBridge/actions/runs/51776077954) 与 [Windows AMD 实测](AMD_DEVICE_TEST.md) 共用六段样稿。比较数字、含义、请求次数、取消和重开行为，模型生成的中文措辞会有差异。
+- [PLOS 与 JOSS 对照](https://github.com/haoyunLi/PaperBridge/actions/runs/51790658231)核对三段正文、独立全文以及许可链接、代码和标题。两个平台的 Ollama 版本不同。Windows 保留 Python 导入语句中的关键字，详见[设备记录](AMD_DEVICE_TEST.md)。
 - 旧表 G10、G14、G15 分别涉及 NVIDIA 真机、更新交接和发布者签名。AMD 机器无法证实 CUDA 驱动和实际推理。GitHub 构建来源验证与 Windows Authenticode 是不同检查。未签名文件可能出现 SmartScreen 提示。

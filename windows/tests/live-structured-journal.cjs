@@ -83,6 +83,17 @@ async function run() {
     assert.ok(license.translation.includes('(https://creativecommons.org/licenses/by/4.0/)'));
     assert.match(prose.translation, /\p{Script=Han}/u);
     assert.match(heading.translation, /^## .*\p{Script=Han}/u);
+    const reference = process.env.PAPERBRIDGE_MAC_TRANSLATION_REPORTS;
+    if (reference) {
+      const native = JSON.parse(fs.readFileSync(path.join(reference, 'journal.json'), 'utf8'));
+      assert.deepEqual(native.map(b => [b.source, b.status]), records.map(b => [b.source, b.status]));
+      assert.ok(native[0].translation.includes('(https://creativecommons.org/licenses/by/4.0/)'));
+      assert.match(native[1].translation, /\p{Script=Han}/u);
+      assert.match(native[3].translation, /^## .*\p{Script=Han}/u);
+      // Observe the difference without making altered Python keywords a target.
+      console.log(JSON.stringify({ sameSources: true, macPreservesCode: native[2].translation === code.source,
+        windowsPreservesCode: code.translation === code.source, windowsCodeRequests: code.requests }));
+    }
     if (!process.argv.includes('--observe')) {
       assert.equal(code.translation, code.source);
       assert.equal(code.requests, 0);

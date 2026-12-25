@@ -259,7 +259,11 @@ async function run() {
     stage('normal drawer restoration at 500px and 620px');
     for (const height of [500, 620]) {
       await nativeSize(980, height, 1);
-      await page.waitForFunction(height => Math.abs(innerWidth - 980) <= 2 && Math.abs(innerHeight - height) <= 2, height);
+      // Native bounds update before the media-query event switches the React
+      // inspector from the wide layout to its drawer. Measure the finished UI.
+      await page.waitForFunction(height => Math.abs(innerWidth - 980) <= 2 && Math.abs(innerHeight - height) <= 2 &&
+        document.querySelector('#research-inspector.inspector-drawer button[aria-label="Close inspector drawer"]') !== null,
+      height, { timeout: 5000 });
       current = await state(); metrics.push({ label: `restored-${height}`, ...current });
       assert.equal(current.inspector.position, 'static');
       assert.equal(current.inspectorBody.display, 'grid');

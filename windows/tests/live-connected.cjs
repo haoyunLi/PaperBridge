@@ -65,10 +65,11 @@ async function run() {
     assert.ok(remainingAtRestart > 1);
     app = await launch();
     page = await app.firstWindow();
-    const resume = page.getByRole('button', { name: 'Resume unfinished batches', exact: true });
-    const stop = page.getByRole('button', { name: 'Stop', exact: true });
     const { localConnectedRetry } = await import('../src/connectedTranslation.mjs');
     for (let attempt = 0; attempt < 2; attempt++) {
+      // A shorter-passage retry runs in a newly opened reader.
+      const resume = page.getByRole('button', { name: 'Resume unfinished batches', exact: true });
+      const stop = page.getByRole('button', { name: 'Stop', exact: true });
       await resume.click();
       await stop.waitFor();
       await stop.waitFor({ state: 'hidden', timeout: 1500000 });

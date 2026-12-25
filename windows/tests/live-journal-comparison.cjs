@@ -19,7 +19,11 @@ async function run() {
   const base = 'http://127.0.0.1:11434', model = 'translategemma:4b';
   const version = (await (await fetch(base + '/api/version')).json()).version;
   const weights = (await (await fetch(base + '/api/tags')).json()).models.find(m => m.name === model);
-  assert.equal(version, '0.40.16');
+  const macVersion = '0.40.16';
+  // Keep the matched run strict. A separate device run may explicitly pin a
+  // newer installed runtime while still requiring the identical model digest.
+  assert.equal(version, process.env.PAPERBRIDGE_LIVE_OLLAMA_VERSION || macVersion);
+  const sameRuntime = version === macVersion;
   assert.equal(weights?.digest, 'c49d986b0764f5881c476eb21435bb62b7abc62347aab3d4a6071e811be510a1');
   fs.mkdirSync(path.join(workspace, 'papers'));
   const paperFile = path.join(workspace, 'papers', id + '.json');
@@ -56,7 +60,7 @@ async function run() {
     const saved = await waitForSave(p => p.connectedTranslation && p.connectedBlocks?.length);
     const active = (await (await fetch(base + '/api/ps')).json()).models.find(m => m.name === model);
     const report = { application: await page.evaluate(async () => (await window.paperBridge.bootstrap()).version),
-      model, digest: weights.digest, version, vram: active?.size_vram, readerRequests,
+      model, digest: weights.digest, version, macVersion, sameRuntime, vram: active?.size_vram, readerRequests,
       paragraphs: paragraphPaper.blocks.map((b, i) => ({ articleID: samples[i].id, source: b.text, translation: b.translation, status: b.status })),
       connected: saved.connectedTranslation, batches: saved.connectedBlocks.length,
       failedBatches: saved.connectedBlocks.filter(b => b.status === 'failed').length };
@@ -65,7 +69,26 @@ async function run() {
     assert.ok(report.vram > 0);
     assert.ok(report.paragraphs.every(b => b.status === 'ok' && /\p{Script=Han}/u.test(b.translation)));
     assert.equal(report.readerRequests, 4, 'The third paragraph crosses the 500-character boundary');
-    console.log(JSON.stringify({ file: output, readerRequests: report.readerRequests, batches: report.batches, failedBatches: report.failedBatches, vram: report.vram }));
+    assert.equal(report.failedBatches, 0);
+    for (const text of [report.paragraphs.map(b => b.translation).join('\n'), report.connected]) {
+      assert.match(text, /\p{Script=Han}/u);
+      assert.match(text, /OpenRefine/);
+      assert.match(text, /1e/i);
+    }
+    const reference = process.env.PAPERBRIDGE_MAC_TRANSLATION_REPORTS;
+    if (reference) {
+      const readMac = file => JSON.parse(fs.readFileSync(path.join(reference, file), 'utf8'));
+      assert.equal(readMac('version.json').version, macVersion);
+      assert.equal(readMac('tags.json').models.find(m => m.name === model)?.digest, weights.digest);
+      const native = readMac('translation.json');
+      assert.deepEqual(native.paragraphs.map(b => [b.articleID, b.source, b.status]),
+        report.paragraphs.map(b => [b.articleID, b.source, b.status]));
+      assert.equal(native.paragraphs.reduce((n, b) => n + b.chunks, 0), report.readerRequests);
+      assert.equal(native.batches, report.batches);
+      assert.equal(native.failedBatches, report.failedBatches);
+      assert.match(native.connected, /OpenRefine/);
+    }
+    console.log(JSON.stringify({ file: output, version, macVersion, sameRuntime, readerRequests: report.readerRequests, batches: report.batches, failedBatches: report.failedBatches, vram: report.vram }));
   } finally { await app.close(); await observation.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
