@@ -1,6 +1,6 @@
 import { anchorText } from './academicMarkdown.mjs';
 import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable, textAnnotationIdentity } from './markdownAnchors.mjs';
-import { isPdfScope, pdfAnchorKey, pdfAnnotationScope, pdfPageLabel } from './pdfAnchors.mjs';
+import { isPdfScope, pdfAnnotationIdentity, pdfAnnotationScope, pdfPageLabel } from './pdfAnchors.mjs';
 
 const sideOf = (item, kind) => ['source', 'translation'].includes(kind) ? kind
   : ['source', 'translation'].includes(item?.kind) ? item.kind
@@ -22,14 +22,6 @@ export function annotationLabel(item, { blockId, location, kind } = {}) {
   return `${label} · ${side}`;
 }
 
-function pdfIdentity(item) {
-  const anchors = pdfAnchorKey(item);
-  return anchors.length && anchors[0][0] === item.page && anchors.every(([page, offset, text], index) =>
-    Number.isSafeInteger(page) && page > (anchors[index - 1]?.[0] ?? 0) &&
-    Number.isSafeInteger(offset) && offset >= 0 && typeof text === 'string' && text)
-    ? anchors : null;
-}
-
 const timestamp = value => {
   const time = typeof value === 'string' && value.trim() ? Date.parse(value) : NaN;
   return Number.isFinite(time) ? time : null;
@@ -45,7 +37,7 @@ export function savedAnnotations(paper) {
     const sequence = order++;
     const kind = sideOf(item, forcedKind);
     const scope = location === 'pdf' ? pdfAnnotationScope(item) : item.scope || (location === 'block' ? 'reader' : '');
-    let anchor = location === 'pdf' ? pdfIdentity(item) : textAnnotationIdentity(item);
+    let anchor = location === 'pdf' ? pdfAnnotationIdentity(item) : textAnnotationIdentity(item);
     let review = Boolean(item.needsReview);
     if (location === 'block') {
       const source = anchorText(block, kind);

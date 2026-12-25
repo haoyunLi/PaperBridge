@@ -14,7 +14,7 @@ test('portable reading records include every surface, direction, color, bookmark
     'Paper · Block 1 · source · amber', 'Reader · Block 1 · translation · blue', 'Original PDF · page 3', 'Paper · exact PDF · page 2', 'Paper PDF note', 'Original PDF · page 4 · coral · source changed, review needed',
     'Summary · translation', 'Summary · source · blue', 'Full Translation · amber']) assert.ok(output.includes(expected), expected);
   assert.ok(!output.includes('Reader · Block 1 · translation · source changed'));
-  assert.match(output, /Original PDF · page 3\n\n> Page quote\n\nPDF note/);
+  assert.match(output, /Original PDF · page 3 · location unverified, review needed\n\n> Page quote\n\nPDF note/);
   assert.doesNotMatch(output, /Pagequote/);
 });
 

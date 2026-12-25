@@ -21,9 +21,8 @@ export function pdfAnchors(item) {
 export function canRecheckPdfPageGap(item) {
   if (!item?.needsReview) return false;
   const anchors = pdfAnchors(item);
-  return anchors.some((anchor, index) => index > 0 && anchor.page > anchors[index - 1].page + 1) &&
-    anchors.every((anchor, index) => Number.isSafeInteger(anchor.page) && anchor.page > (anchors[index - 1]?.page ?? 0) &&
-      Number.isSafeInteger(anchor.offset) && anchor.offset >= 0 && typeof anchor.text === 'string' && anchor.text.length > 0);
+  return completePageChain(item, anchors) &&
+    anchors.some((anchor, index) => index > 0 && anchor.page > anchors[index - 1].page + 1);
 }
 
 export function resolvedPdfOffset(item, anchor, pageText) {
@@ -43,13 +42,11 @@ export function pdfAnnotationPlan(items, pageCount, statuses, isMounted) {
   const paintable = items.filter(item => {
     if (!item || item.needsReview) return false;
     const anchors = pdfAnchors(item);
-    if (anchors.length <= 1) return anchors.length === 1;
-    if (item.page !== anchors[0].page || !anchors.some(anchor => isMounted(anchor.page))) return false;
-    let previous = 0;
+    if (!canLocatePdfAnnotation(item, anchors) || anchors.at(-1).page > pageCount) return false;
+    if (anchors.length === 1) return true;
+    if (!anchors.some(anchor => isMounted(anchor.page))) return false;
     for (const anchor of anchors) {
       const { page } = anchor;
-      if (!Number.isSafeInteger(page) || page <= previous || page > pageCount) return false;
-      previous = page;
       const status = statuses[page];
       if (!status && !isMounted(page)) checkPage ??= page;
       if (typeof status?.anchorText !== 'string' || resolvedPdfOffset(item, anchor, status.anchorText) === null) return false;
@@ -63,8 +60,32 @@ export function pdfAnchorKey(item) {
   return pdfAnchors(item).map(({ page, offset, text }) => [page, offset, text]);
 }
 
+// Only group entries whose entire range can be identified. Legacy single-page
+// quotes without offsets may still be recovered when the PDF is opened.
+function orderedPages(item, anchors) {
+  return anchors.length > 0 && anchors[0].page === item.page && anchors.every(({ page }, index) =>
+    Number.isSafeInteger(page) && page > (anchors[index - 1]?.page ?? 0));
+}
+
+function completePageChain(item, anchors) {
+  return orderedPages(item, anchors) && anchors.every(({ offset, text }) =>
+    Number.isSafeInteger(offset) && offset >= 0 && typeof text === 'string' && text.length > 0);
+}
+
+export function pdfAnnotationIdentity(item) {
+  const anchors = pdfAnchors(item);
+  return completePageChain(item, anchors) ? anchors.map(({ page, offset, text }) => [page, offset, text]) : null;
+}
+
+export function canLocatePdfAnnotation(item, anchors = pdfAnchors(item)) {
+  // An old quote may lack an offset, but it still needs a source page.
+  // An explicit page chain must be coherent before looking at any PDF text.
+  if (item?.anchors != null) return completePageChain(item, anchors);
+  return Number.isSafeInteger(item?.page) && item.page > 0 && typeof item.text === 'string' && item.text.length > 0;
+}
+
 export function samePdfSelection(item, selection) {
-  if (pdfAnnotationScope(item) !== pdfAnnotationScope(selection)) return false;
+  if (item?.page !== selection?.page || pdfAnnotationScope(item) !== pdfAnnotationScope(selection)) return false;
   const left = pdfAnchors(item);
   const right = pdfAnchors(selection);
   return left.length > 0 && left.length === right.length && left.every(({ page, offset, text }, index) =>
@@ -92,5 +113,6 @@ export function sourcePageLabel(page, endPage) {
 }
 
 export function pdfPageLabel(item) {
-  return sourcePageLabel(item.page, pdfAnchors(item).at(-1)?.page);
+  const anchors = pdfAnchors(item);
+  return sourcePageLabel(item.page, orderedPages(item, anchors) ? anchors.at(-1).page : undefined);
 }

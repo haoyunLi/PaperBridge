@@ -31,6 +31,12 @@
 | 在重复段落中标注同一句话 | 摘要和独立全文按段落及出现顺序区分笔记。检查器删除和导出都保留另一处标注。跨段笔记导出显示阅读模式和起始一侧 | [笔记列表](tests/saved-annotations.test.cjs) · [导出](tests/analysis-annotations.test.cjs) |
 | 主存档、最近副本或索引损坏 | 笔记和高亮列表损坏时尝试可读的副本。索引丢失或只能从备份恢复时，核对同一篇论文的较新快照。保留可用的本地标题与标签 | [实际重启](tests/last-opened-e2e.cjs) · [存储](tests/storage.test.cjs) |
 
+### 旧 PDF 批注核对
+
+若旧笔记只记下页码与引文，Windows 在同页只有一处匹配时恢复位置。若所存页码与精确选区的首个页码冲突，界面提示需要复核，禁止把它当作另一页的笔记修改。PDF 页码仍能确定时保留旧稿的页段信息。笔记导出和双语导出对无法定位的记录逐条保留，避免仅凭相同 ID 合并到其他页。
+
+[旧 PDF 的六组 Mac 对照与冲突样例](tests/pdf-legacy-notes-e2e.cjs) · [标注编辑](tests/note-annotations.test.cjs) · [两种导出](tests/analysis-annotations.test.cjs)
+
 ## 快捷键与更新
 
 | 用户操作 | Windows 行为 | 检查入口 |

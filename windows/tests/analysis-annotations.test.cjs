@@ -104,6 +104,50 @@ test('PDF, article modes, summary sides and full-draft annotations keep distinct
   assert.match(appendix, /Paper · document preview · Translation · starts in Original/);
 });
 
+test('legacy PDF annotations sharing an ID keep their own page and quote until the offset can be recovered', async () => {
+  const [{ markdownDocuments }] = await modules;
+  for (const scope of ['pdf', 'paperPdf']) {
+    const pdfNotes = [1, 2].map(page => ({ id: 'reused', scope, page, text: 'Quote ' + page, body: 'Same note.' }));
+    const paper = { name: 'Legacy.pdf', type: 'pdf', blocks: [], pdfNotes,
+      pdfHighlights: [{ id: 'reused', scope, page: 3, text: 'Third page', color: 'coral' }] };
+    const before = structuredClone(paper);
+    const label = scope === 'pdf' ? 'Original PDF' : 'Paper · exact PDF';
+    for (const kind of ['analysis', 'bilingual']) {
+      const output = markdownDocuments(paper, undefined, kind)[0].content;
+      const prefix = kind === 'analysis' ? 'Note: ' : '';
+      for (const page of [1, 2]) {
+        assert.ok(output.includes(`${label} · page ${page} · location unverified, review needed\n\n> Quote ${page}\n\n${prefix}Same note.`));
+      }
+      assert.ok(output.includes(label + ' · page 3 · location unverified, review needed · coral\n\n> Third page'));
+      assert.equal(occurrences(output, 'Same note.'), 2);
+    }
+    assert.deepEqual(paper, before);
+  }
+});
+
+test('a mismatched or reversed PDF page chain cannot overwrite a verified range during export', async () => {
+  const [{ markdownDocuments }] = await modules;
+  const first = { page: 2, offset: 3, text: 'end' };
+  const last = { page: 3, offset: 0, text: 'start' };
+  const valid = { page: 2, text: 'end\nstart', quote: 'end start', anchors: [first, last] };
+  const paper = { name: 'Ranges.pdf', type: 'pdf', blocks: [], pdfNotes: [
+    { id: 'good', ...valid, body: 'Verified range.' },
+    { id: 'bad', ...valid, page: 1, quote: 'Wrong start', body: 'Keep this note.' },
+    { id: 'reversed', page: 3, text: 'Reverse order', anchors: [last, first], body: 'Reversed range.' },
+    { id: 'legacy', page: 4, text: 'Legacy', offset: 2, body: 'Exact legacy note.' }
+  ], pdfHighlights: [{ ...valid, color: 'teal' }, { page: 4, text: 'Legacy', anchors: [{ page: 4, text: 'Legacy', offset: 2 }], color: 'amber' }] };
+  for (const kind of ['analysis', 'bilingual']) {
+    const output = markdownDocuments(paper, undefined, kind)[0].content;
+    assert.match(output, /Original PDF · pages 2–3 · teal\n\n> end start/);
+    assert.match(output, /Original PDF · page 1 · location unverified, review needed\n\n> Wrong start/);
+    assert.match(output, /Original PDF · page 3 · location unverified, review needed\n\n> Reverse order/);
+    assert.doesNotMatch(output, /pages 1–3/);
+    assert.match(output, /Original PDF · page 4 · amber\n\n> Legacy/);
+    assert.equal(occurrences(output, '> Legacy'), kind === 'analysis' ? 1 : 2);
+    for (const note of paper.pdfNotes) assert.equal(occurrences(output, note.body), 1);
+  }
+});
+
 test('article exports identify the starting side without guessing it for legacy cross-paragraph selections', async () => {
   const [, { analysisAnnotations, annotationsMarkdown }] = await modules;
   const anchor = { scope: 'paperArticle', sourceMode: 'text', displayMode: 'bilingual', text: 'first\nThe',

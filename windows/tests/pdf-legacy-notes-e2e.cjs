@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { _electron: electron } = require('playwright-core');
-const { defaults } = require('../electron/storage.cjs');
+const { defaults, createStore } = require('../electron/storage.cjs');
 const { openWorkspaceView } = require('./sidebar-controls.cjs');
 const cases = require('./mac-parity/pdf-note-cases.json');
 
@@ -73,11 +73,23 @@ async function run() {
     }
     assert.deepEqual(saved.pdfNotes[0].anchors, [{ page: 1, offset: text.indexOf(cases[0].quote), text: cases[0].quote }]);
     assert.deepEqual(saved.pdfHighlights[0].anchors, saved.pdfNotes[0].anchors);
-    await app.close(); app = await launch(); page = await app.firstWindow();
+    await app.close(); app = null;
+    // A restored entry can carry a page number that contradicts its precise
+    // text range. Keep it separate from the good note at that same range.
+    const store = createStore(dir);
+    saved = store.paper(id);
+    const conflicting = { ...saved.pdfNotes[0], page: 2, body: 'Conflicting page record' };
+    store.savePaper({ ...saved, pdfNotes: [conflicting, ...saved.pdfNotes] });
+    app = await launch(); page = await app.firstWindow();
+    const broken = page.locator('.annotation-row').filter({ hasText: conflicting.body });
+    await broken.getByRole('button').first().click();
+    await page.getByText('This saved PDF annotation needs review before it can be opened.', { exact: true }).first().waitFor({ timeout: 5000 });
     await page.locator('.annotation-row').filter({ hasText: 'Test note unique' }).getByRole('button').first().click();
     await page.waitForFunction(quote => window.getSelection()?.toString() === quote, cases[0].quote);
     assert.equal(await page.getByLabel('Note for selected passage').inputValue(), 'Test note unique');
     saved = JSON.parse(fs.readFileSync(stored)); assert.ok(saved.pdfNotes.find(note => note.id === 'repeated').needsReview);
+    assert.equal(saved.pdfNotes[0].body, conflicting.body);
+    assert.equal(saved.pdfNotes[0].page, 2);
   } finally { await app?.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

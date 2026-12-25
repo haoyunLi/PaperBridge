@@ -25,6 +25,24 @@ test('cross-page notes retain exact ranges and validate every selected page', as
   assert.equal(applySelectionNote(saved, mismatch, 'must not replace'), saved);
 });
 
+test('an inconsistent PDF anchor cannot paint, select or replace a note belonging to another page', async () => {
+  const { pdfAnnotationPlan, samePdfSelection, canRecheckPdfPageGap } = await import('../src/pdfAnchors.mjs');
+  const { applySelectionNote, findSelectionNote } = await import('../src/noteAnnotations.mjs');
+  const start = { page: 1, offset: 0, text: 'Alpha', pageText: 'Alpha beta' };
+  const selected = { scope: 'pdf', ...start, anchors: [start] };
+  const note = { id: 'saved', scope: 'pdf', page: 2, text: 'Alpha', anchors: [start], body: 'Different page' };
+  const gap = { ...note, needsReview: true, anchors: [start, { ...start, page: 4 }] };
+  assert.equal(canRecheckPdfPageGap(gap), false);
+  assert.equal(samePdfSelection(note, selected), false);
+  assert.deepEqual(pdfAnnotationPlan([note], 4, {}, () => true).paintable, []);
+  const paper = { id: 'pdf', blocks: [], pdfNotes: [note] };
+  assert.equal(findSelectionNote(paper, selected), null);
+  const saved = applySelectionNote(paper, selected, 'Right page', () => 'new');
+  assert.equal(saved.pdfNotes.length, 2);
+  assert.deepEqual(saved.pdfNotes.find(item => item.id === note.id), note);
+  assert.equal(findSelectionNote(saved, selected).body, 'Right page');
+});
+
 test('cross-page paint waits for every anchor without reading unrelated or failed pages repeatedly', async () => {
   const { pdfAnnotationPlan } = await import('../src/pdfAnchors.mjs');
   const anchors = [{ page: 2, offset: 1, text: 'a' }, { page: 5, offset: 0, text: 'b' }, { page: 6, offset: 0, text: 'c' }];

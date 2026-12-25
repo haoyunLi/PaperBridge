@@ -16,7 +16,7 @@ import { findNumberedAuthorBlock } from './authorByline.mjs';
 import { openPdf, extractPdf, renderPagePng } from './pdf.mjs';
 import { omitClippedFigureText } from './pdfFigureText.mjs';
 import { rotatedSelectionContent, usesPageRotation, verticalSelectionContent, wholePdfPageText } from './pdfLayout.mjs';
-import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnchors, pdfAnnotationPlan, canRecheckPdfPageGap, resolvedPdfOffset, samePdfSelection, storedPdfAnchors, pdfPageLabel, sourcePageLabel, pdfLookupContext } from './pdfAnchors.mjs';
+import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnchors, pdfAnnotationPlan, canLocatePdfAnnotation, canRecheckPdfPageGap, resolvedPdfOffset, samePdfSelection, storedPdfAnchors, pdfPageLabel, sourcePageLabel, pdfLookupContext } from './pdfAnchors.mjs';
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
 import { blockMarkdown, generatedSelectionOffsets, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
@@ -4323,7 +4323,10 @@ function App() {
   }
   function navigatePdf(item) {
     const recheck = canRecheckPdfPageGap(item);
-    if (item.needsReview && !recheck) { setError('This saved PDF annotation needs review before it can be opened.'); return; }
+    if (!canLocatePdfAnnotation(item) || (item.needsReview && !recheck)) {
+      setError('This saved PDF annotation needs review before it can be opened.');
+      return;
+    }
     const scope = pdfAnnotationScope(item);
     const targetTab = scope === 'paperPdf' ? 'Paper' : 'Original';
     recordReadingJump(location => location.tab === targetTab && location.page === item.page &&

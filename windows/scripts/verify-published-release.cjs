@@ -90,13 +90,18 @@ async function run() {
   const directory = await fs.mkdtemp(path.join(artifacts, 'public-' + feed.version + '-'));
   console.log('Checking', tag, 'in', directory);
   const files = [];
-  for (const item of downloads) files.push(await saveBinary(item, directory, feed.version));
+  for (const item of downloads) {
+    const checked = await saveBinary(item, directory, feed.version);
+    const asset = release.assets.find(entry => entry.name === checked.name);
+    files.push({ ...checked, assetId: asset.id, githubDigest: asset.digest });
+  }
   const portable = path.join(directory, downloads[1].file.name);
   const options = { stdio: 'inherit', cwd: root, windowsHide: true };
   execFileSync(shell, ['-NoProfile', '-NonInteractive', '-File', 'tests/launch-distribution.ps1',
     '-Executable', portable, '-CheckRelaunch', '-CheckExtractionWindow'], options);
   execFileSync(process.execPath, ['tests/portable-relaunch-pdf.cjs', portable], options);
-  const report = { tag, verifiedAt: new Date().toISOString(), files, portableRelaunchAndPdf: true, setupExecuted: false };
+  const report = { tag, releaseId: release.id, draft: release.draft, prerelease: release.prerelease,
+    verifiedAt: new Date().toISOString(), files, portableRelaunchAndPdf: true, setupExecuted: false };
   await fs.writeFile(path.join(directory, 'verification.json'), JSON.stringify(report, null, 2) + '\n');
   console.log('Verified public download, portable startup and PDF reopening.', directory);
 }

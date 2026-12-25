@@ -1,6 +1,6 @@
 import { anchorText } from './academicMarkdown.mjs';
 import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable, textAnnotationIdentity } from './markdownAnchors.mjs';
-import { pdfAnchorKey, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
+import { pdfAnnotationIdentity, pdfAnnotationScope, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
 
 function timestamp(value) {
   const parsed = typeof value === 'string' && value.trim() ? Date.parse(value) : NaN;
@@ -65,11 +65,12 @@ function annotationRecords(paper) {
   }
   for (const [items, category] of [[paper.pdfNotes, 'note'], [paper.pdfHighlights, 'highlight']]) {
     for (const item of items || []) {
-      const scope = item.scope === 'paperPdf' ? 'paperPdf' : 'pdf';
-      const anchors = pdfAnchorKey(item);
-      const anchor = anchors.length && anchors.every(([page, offset, text]) => Number.isInteger(page) && page > 0 && Number.isInteger(offset) && offset >= 0 && typeof text === 'string' && text)
-        ? anchors : ['unresolved', item.id || order];
-      append(`${scope === 'paperPdf' ? 'Paper · exact PDF' : 'Original PDF'} · ${pdfPageLabel(item)}`, { ...item, scope }, category, ['pdf', scope, anchor]);
+      const scope = pdfAnnotationScope(item);
+      const anchor = pdfAnnotationIdentity(item);
+      const location = pdfPageLabel(item) || 'page unknown';
+      const warning = !anchor && !item.needsReview ? ' · location unverified, review needed' : '';
+      append(`${scope === 'paperPdf' ? 'Paper · exact PDF' : 'Original PDF'} · ${location}${warning}`,
+        { ...item, scope }, category, ['pdf', scope, anchor || ['unresolved', order]]);
     }
   }
   const scopes = { summarySource: ['Summary · source', paper.summary?.source], summaryTarget: ['Summary · translation', paper.summary?.target], fullTranslation: ['Full Translation', paper.connectedTranslation] };
