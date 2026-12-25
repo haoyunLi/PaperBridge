@@ -1359,17 +1359,17 @@ function HighlightControls({ activeColor, onAdd, onRemove, compact = false, disa
   return <div className={`highlight-controls ${compact ? 'compact' : ''}`}>{currentHighlightColors.map(color => <button key={color} className={`highlight ${color}${activeColor === color ? ' selected' : ''}`} title={`${highlightColorName(color)} highlight`} aria-label={`${highlightColorName(color)} highlight`} aria-pressed={activeColor === color} disabled={disabled} onClick={() => onAdd(color)}><Highlighter size={compact ? 14 : 16} aria-hidden="true" /><span className="highlight-color-name">{highlightColorName(color)}</span></button>)}{activeColor && <button className="remove-selection-highlight" disabled={disabled} onClick={onRemove}>Remove Highlight</button>}</div>;
 }
 
-function QuickSelection({ selection, results, busy, lookupBusy, lookup, activeColor, quickTermOpen, termDraft, termSaving, setTermDraft, onTranslate, onExplain, onHighlight, onRemoveHighlight, onOpenTerm, onSaveTerm, onCancelTerm, onMore, onCancelTask, onClose }) {
+function QuickSelection({ selection, results, busy, lookupActivity, lookup, activeColor, quickTermOpen, termDraft, termSaving, setTermDraft, onTranslate, onExplain, onHighlight, onRemoveHighlight, onOpenTerm, onSaveTerm, onCancelTerm, onMore, onCancelTask, onClose }) {
   const quote = selection.quote ?? selection.text;
   return <div className="selection-toolbar" role="dialog" aria-label="Quick selection"
     onMouseDown={event => { if (!event.target.closest('input, .quick-selection-results')) event.preventDefault(); }}>
     <div className="quick-selection-head"><strong>{quote}</strong><button aria-label="Close quick lookup" onClick={onClose}><X size={14} /></button></div>
     <div className="quick-selection-actions"><button disabled={!!busy} onClick={onTranslate}><Languages size={14} /> Translate</button><button disabled={!!busy} onClick={onExplain}><Sparkles size={14} /> Explain</button></div>
-    {lookupBusy && <div className="quick-selection-busy"><span>{busy.label}</span><button onClick={onCancelTask}>Cancel</button></div>}
+    {lookupActivity && <div className="quick-selection-busy"><span>{lookupActivity.label}</span><button onClick={onCancelTask}>{lookupActivity.parallel ? 'Cancel lookup' : 'Cancel'}</button></div>}
     {(results.translate || results.explain) && <div className="quick-selection-results"><SelectionResults results={results} /></div>}
     {!busy && lookup?.error && <p className="selection-lookup-message error" role="alert">{lookup.error}</p>}
     {!busy && !lookup?.error && lookup?.status && <p className="selection-lookup-message">{lookup.status}</p>}
-    <div className="quick-highlight-row"><span>Highlight</span><HighlightControls activeColor={activeColor} onAdd={onHighlight} onRemove={onRemoveHighlight} disabled={lookupBusy} compact /></div>
+    <div className="quick-highlight-row"><span>Highlight</span><HighlightControls activeColor={activeColor} onAdd={onHighlight} onRemove={onRemoveHighlight} disabled={Boolean(lookupActivity)} compact /></div>
     {quickTermOpen ? <div className="quick-term"><input aria-label="Preferred translation" placeholder="Preferred translation" value={termDraft} disabled={termSaving} onChange={event => setTermDraft(event.target.value)} /><div className="row"><button disabled={!trimLibraryText(termDraft) || termSaving} onClick={onSaveTerm}>Save Term</button><button disabled={termSaving} onClick={onCancelTerm}>Cancel</button></div></div> : <div className="quick-selection-foot"><button disabled={termSaving || !canSaveTermSource(quote)} onClick={onOpenTerm}>Save Term…</button><button onClick={onMore}><MessageSquareText size={14} /> Notes & More</button></div>}
   </div>;
 }
@@ -1514,6 +1514,8 @@ function App() {
   const searchRef = useRef(null);
   const sidebarToggleRef = useRef(null);
   const taskRef = useRef(null);
+  const lookupTaskRef = useRef(null);
+  const [lookupActivity, setLookupActivity] = useState(null);
   const selectionRef = useRef(null);
   selectionRef.current = selection;
   const translationQueueRef = useRef(null);
@@ -1882,7 +1884,10 @@ function App() {
     for (const key of changedKeys.filter(key => PARSER_SETTING_KEYS.includes(key))) {
       parserPreferenceEdits.current[key] = (parserPreferenceEdits.current[key] || 0) + 1;
     }
-    if (readingSettingsChanged && taskRef.current) cancelTask();
+    if (readingSettingsChanged) {
+      cancelLookup();
+      cancelTask();
+    }
     if (tab === 'Reader' && paperRef.current && !pendingImport && !restoringScroll.current &&
         ['fontSize', 'readingWidth', 'lineHeight', 'lineSpacing'].some(key => Object.hasOwn(change, key) && change[key] !== previous[key])) {
       appearanceScroll.current = { paperId: paperRef.current.id, generation: readingRestoration.current, search, origin: captureReaderSearchOrigin() };
@@ -1904,7 +1909,7 @@ function App() {
     }
   };
   const changeExplanationLanguage = language => {
-    if (taskRef.current?.kind === 'selection') cancelTask();
+    cancelLookup();
     setExplanationLanguage(language);
     if (paperRef.current) commitPaper(current => ({ ...current, explanationLanguage: language }));
   };
@@ -2275,7 +2280,10 @@ function App() {
     } catch (cause) { setOpenAIState(current => ({ ...current, saving: false, error: cause.message })); }
   }
   async function setOpenAIConsent(enabled) {
-    if (!enabled && settingsRef.current?.aiProvider === 'openai' && taskRef.current) cancelTask();
+    if (!enabled && settingsRef.current?.aiProvider === 'openai') {
+      cancelLookup();
+      cancelTask();
+    }
     setOpenAIState(current => ({ ...current, consent: enabled, error: '' }));
     try {
       const consent = await api.setOpenAIConsent(enabled);
@@ -2446,7 +2454,10 @@ function App() {
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  useEffect(() => { if (taskRef.current?.kind === 'selection' && taskRef.current.selectionKey !== selectionIdentity(selection)) cancelTask(); }, [selectionIdentity(selection)]);
+  useEffect(() => {
+    const lookup = lookupTaskRef.current;
+    if (lookup && (lookup.paperId !== paper?.id || lookup.selectionKey !== selectionIdentity(selection))) cancelLookup();
+  }, [paper?.id, selectionIdentity(selection)]);
   useEffect(() => { setQuickTermOpen(false); setTermDraft(''); setSelectionLookup({ status: '', error: '' }); }, [selectionIdentity(selection)]);
   useEffect(() => api.onUpdateFile(setUpdateFile), []);
   useEffect(() => {
@@ -2543,8 +2554,8 @@ function App() {
     else if (name === 'inspector') { setFocus(false); setInspector(true); }
     else if (name === 'focusReading' && readingLayoutAvailable) toggleFocus();
     else if (name === 'toggleSidebar' && readingLayoutAvailable) toggleDocumentSidebar();
-    else if (name === 'translateSelection') { if (selection && !busy) runSelection('translate'); }
-    else if (name === 'explainSelection') { if (selection && !busy) runSelection('explain'); }
+    else if (name === 'translateSelection') { if (selection) runSelection('translate'); }
+    else if (name === 'explainSelection') { if (selection) runSelection('explain'); }
     else if (name === 'highlightSelection') { if (selection) addHighlight('amber'); }
     else if (name === 'undo') { if (paper) undoLastChange(); }
     else if (name === 'undoAnnotation') { if (paper) undoLastChange('annotations'); }
@@ -3002,8 +3013,18 @@ function App() {
     importText(practiceParagraphs.join('\n\n'), 'Welcome to PaperBridge (practice sample)', { practice: true }).catch(cause => setError(cause.message));
   }
   function startTask(label) { const token = { cancelled: false, ids: new Set(), paperId: paperRef.current?.id }; taskRef.current = token; setBusy({ label }); setProgress(null); setStatus(''); setError(''); return token; }
-  function requireActiveTask(token) { if (token.cancelled || taskRef.current !== token) throw new Error('Cancelled'); }
+  function requireActiveTask(token) {
+    const owner = token.kind === 'selection' ? lookupTaskRef : taskRef;
+    if (token.cancelled || owner.current !== token) throw new Error('Cancelled');
+  }
   function endTask(token) {
+    if (token.kind === 'selection') {
+      if (lookupTaskRef.current === token) {
+        lookupTaskRef.current = null;
+        setLookupActivity(null);
+      }
+      return;
+    }
     discardMineruResult(token);
     if (taskRef.current !== token) return;
     taskRef.current = null;
@@ -3020,6 +3041,7 @@ function App() {
     const { consent } = openAIStateRef.current;
     const issue = aiTaskSetupIssue(config, roles, { ...local, consent, hasKey });
     if (!issue) return true;
+    if (token.kind === 'selection' && taskRef.current) throw new Error(issue.message);
     endTask(token);
     openTaskSetup(issue, true);
     return false;
@@ -3039,6 +3061,20 @@ function App() {
     }
     finally { token.ids.delete(requestId); }
   }
+  function cancelRequests(token) {
+    for (const id of token.ids) {
+      api.cancel(id).catch(() => {});
+      api.cancelOpenAI(id).catch(() => {});
+    }
+  }
+  function cancelLookup() {
+    const token = lookupTaskRef.current;
+    if (!token) return;
+    token.cancelled = true;
+    cancelRequests(token);
+    endTask(token);
+    setSelectionLookup({ status: 'Quick lookup cancelled.', error: '' });
+  }
   function cancelTask() {
     const token = taskRef.current;
     if (!token) return;
@@ -3050,9 +3086,8 @@ function App() {
     }
     const translating = translationQueueRef.current?.token === token;
     if (translating) translationQueueRef.current = null;
-    for (const id of token.ids) { api.cancel(id).catch(() => {}); api.cancelOpenAI(id).catch(() => {}); }
+    cancelRequests(token);
     api.cancelMineru().catch(() => {}); setPendingImport(null); taskRef.current = null; setBusy(null); setProgress(null);
-    if (token.kind === 'selection') setSelectionLookup({ status: 'Quick lookup cancelled.', error: '' });
     setStatus(translating ? 'Translation stopped. Completed blocks are kept.' : 'Task cancelled. Completed work was saved.');
   }
   function matchingTerms(text, from = settings.sourceLanguage, to = settings.targetLanguage) {
@@ -3063,10 +3098,15 @@ function App() {
     const key = await sha256(JSON.stringify([aiCacheNamespace(config), model, instructions, prompt, markup]));
     requireActiveTask(token);
     const cache = refreshCache || paragraphTranslations.current;
-    if (!refreshCache && cache.has(key)) return cache.get(key);
-    const result = validate(await generate(model, prompt, instructions, token));
-    // A failed or interrupted translation must remain eligible for a real retry.
-    cache.set(key, result);
+    // A summary may apply stricter markup checks than the Reader to the same response.
+    if (!refreshCache && cache.has(key)) {
+      try { return validate(cache.get(key)); }
+      catch { cache.delete(key); }
+    }
+    const answer = await generate(model, prompt, instructions, token);
+    const result = validate(answer);
+    // Cache only successful responses, before restoring markup or escaping labels.
+    cache.set(key, answer);
     if (cache.size > 1024) cache.delete(cache.keys().next().value);
     return result;
   }
@@ -3199,7 +3239,7 @@ function App() {
     return true;
   }
   async function runSelection(kind) {
-    if (busy || taskRef.current) return;
+    if (lookupTaskRef.current || pendingImport || clearingWorkspace.current || onboardingBusy) return;
     const currentPaper = paperRef.current;
     const config = settingsRef.current;
     const input = selectionLookupInput(currentPaper, selectionRef.current, config, explanationLanguage, glossary);
@@ -3216,8 +3256,9 @@ function App() {
       offset: contextOffset, text: selectionRef.current.text, markRepeated: kind === 'explain'
     });
     setSelectionLookup({ status: '', error: '' });
-    const token = startTask(kind === 'translate' ? 'Translating selection…' : 'Explaining selection…');
-    token.kind = 'selection'; token.selectionKey = identity;
+    const token = { kind: 'selection', selectionKey: identity, paperId: currentPaper.id, ids: new Set(), cancelled: false };
+    lookupTaskRef.current = token;
+    setLookupActivity({ label: kind === 'translate' ? 'Translating selection…' : 'Explaining selection…', parallel: Boolean(taskRef.current) });
     try {
       if (!await prepareTaskAI(config, kind === 'explain' || from !== to ? ['quickLookup'] : [], token)) return;
       let output = quote;
@@ -3232,7 +3273,7 @@ function App() {
         let expanded = isLikelyOverexpandedSelection(output, quote, Boolean(term)) || includesUnselectedPercentage(output, term, terms);
         // Only a contextual local request has a distinct, non-billable fallback.
         if (expanded && withContext && config.aiProvider !== 'openai') {
-          setBusy({ label: 'Refining exact selection…' });
+          setLookupActivity(current => ({ ...current, label: 'Refining exact selection…' }));
           output = await generate(model, strict, instructions(false), token);
           expanded = isLikelyOverexpandedSelection(output, quote, Boolean(term));
         }
@@ -3244,7 +3285,9 @@ function App() {
         setLookupCache(current => new Map(current).set(key, { ...current.get(key), [kind]: output }));
         setSelectionLookup({ key, status: kind === 'translate' ? 'Selection translated.' : 'Selection explained.', error: '' });
       }
-    } catch (err) { if (!token.cancelled) { setSelectionLookup({ key, status: '', error: err.message }); setError(err.message); } } finally { endTask(token); }
+    } catch (err) {
+      if (!token.cancelled) setSelectionLookup({ key, status: '', error: err.message });
+    } finally { endTask(token); }
   }
   async function reextractAsNew(savedPaperId, recoverPage) {
     if (busy || taskRef.current || editRef.current) return;
@@ -3274,7 +3317,7 @@ function App() {
     const current = paperRef.current;
     if (!current?.blocks.some(block => block.id === id && !block.resource)) return;
     void finishNoteEditing();
-    if (taskRef.current?.kind === 'selection') cancelTask();
+    cancelLookup();
     window.getSelection()?.removeAllRanges();
     selectionRef.current = null;
     setSelection(null); setNoteDraft(''); setPdfNavigation(null); setViewNavigation(null); setBlockNavigation(null);
@@ -3358,9 +3401,12 @@ function App() {
           setBusy({ label: `Translating summary claim ${index + 1} of ${claims.length}` });
           const { text, tokens } = protectStructuredMarkdown(claim.text);
           const prompt = translationPrompt(text, config.sourceLanguage, config.targetLanguage, matchingTerms(text, config.sourceLanguage, config.targetLanguage));
-          const answer = await generate(translationModel, prompt, instructions, token);
-          if (!answer.trim()) throw new Error('The summary translation was empty; the saved summary was not replaced.');
-          translations.push({ text: restoreMarkdown(answer.trim(), tokens) });
+          // Share the Reader's translated text while keeping each claim's own numbering and sources.
+          const translation = await translateParagraphPart(config, translationModel, prompt, instructions, token, tokens, answer => {
+            if (!answer.trim()) throw new Error('The summary translation was empty; the saved summary was not replaced.');
+            return restoreMarkdown(answer.trim(), tokens);
+          });
+          translations.push({ text: translation });
         }
         targetSummary = claimsMarkdown(translations);
       }
@@ -3646,6 +3692,7 @@ function App() {
   async function clearSavedData(includeArchivedPdfs) {
     if (taskRef.current || clearingWorkspace.current) return;
     clearingWorkspace.current = true;
+    cancelLookup();
     paperLoadRequest.current++;
     try {
       invalidateReadingScroll();
@@ -4260,6 +4307,7 @@ function App() {
     : structuredFull ? 'Update from Reader' : plainUnfinished.length ? 'Resume unfinished batches' : 'Regenerate';
   const menuReady = ready && modal !== 'onboarding' && modal !== 'paragraphEdit';
   const menuBusy = Boolean(busy || onboardingBusy);
+  const lookupBlocked = Boolean(lookupActivity || pendingImport || onboardingBusy);
   const readingLayoutAvailable = Boolean(paper && !pendingImport && !modal);
   const refreshSummary = paper?.summary?.stale || (tab === 'Summary' && summaryNeedsTextRefresh(paper));
   const canPrimaryTask = tab === 'Summary' ? canSummarize && (!paper.summary || refreshSummary)
@@ -4316,8 +4364,8 @@ function App() {
     api.updateMenuState({ ready: menuReady, hasPaper: Boolean(paper), busy: menuBusy, hasSelection: Boolean(selection), canUndo, canUndoAnnotation, canUndoParagraph, canUseReadingLayout: readingLayoutAvailable,
       canGoBack: readingHistoryState.back > 0, canGoForward: readingHistoryState.forward > 0,
       canPrimaryTask: Boolean(canPrimaryTask), canSummarize, canFullTranslation: Boolean(fullHasSource),
-      canLookupSelection: Boolean(selection) && !menuBusy, canExport, checkingUpdates }).catch(cause => setError(cause.message));
-  }, [menuReady, Boolean(paper), menuBusy, Boolean(selection), canUndo, canUndoAnnotation, canUndoParagraph, readingLayoutAvailable, readingHistoryState.back, readingHistoryState.forward, Boolean(canPrimaryTask), canSummarize, Boolean(fullHasSource), canExport, checkingUpdates]);
+      canLookupSelection: Boolean(selection) && !lookupBlocked, canExport, checkingUpdates }).catch(cause => setError(cause.message));
+  }, [menuReady, Boolean(paper), menuBusy, lookupBlocked, Boolean(selection), canUndo, canUndoAnnotation, canUndoParagraph, readingLayoutAvailable, readingHistoryState.back, readingHistoryState.forward, Boolean(canPrimaryTask), canSummarize, Boolean(fullHasSource), canExport, checkingUpdates]);
 
   if (!ready || !settings) return error
     ? <main className="loading"><section role="alert"><h1>Could not open your workspace</h1><p>{error}</p>
@@ -4526,8 +4574,8 @@ function App() {
         </>}
       </div>
     </main>
-    <aside id="research-inspector" className={`inspector ${compactInspector ? 'inspector-drawer' : 'inspector-sidebar'}`} inert={Boolean(modal)}><div className="inspector-title"><div><h2>Research Inspector</h2><small>Selection, explanation, highlights, and notes</small></div><div className="row"><button id="inspector-undo-annotation" className="icon-button" title="Undo last highlight or note change" disabled={!canUndoAnnotation} onClick={() => undoLastChange('annotations')}><Undo2 size={16} /></button><button className="icon-button" aria-label={compactInspector ? 'Close inspector drawer' : 'Hide inspector'} onClick={() => { void finishNoteEditing(); setInspector(false); }}>{compactInspector ? <X size={16} /> : <PanelRightClose size={16} />}</button></div></div><div className="inspector-body"><div className="inspector-primary">{selection ? <div className="inspector-scroll"><div className="inspector-section"><small className="selection-meta"><span>{isPdfScope(selection.scope) ? `${selection.scope === 'paperPdf' ? 'PAPER · EXACT PDF' : 'ORIGINAL PDF'} · ${pdfPageLabel(selection).toUpperCase()}` : selection.id ? `SELECTED TEXT · BLOCK ${selection.id}` : `SELECTED TEXT · ${selection.scope === 'paperArticle' ? 'PAPER' : annotationLabel(selection).split(' · ')[0].toUpperCase()}`}</span><span>{selection.kind === 'translation' ? 'TRANSLATION' : 'ORIGINAL'}</span></small><blockquote className={`inspector-selection-quote${selection.scope === 'paperArticle' ? ' paper-article-quote' : ''}`} data-side={selection.kind}><span className="inspector-quote-text">{selection.quote ?? selection.text}</span></blockquote><div className="action-grid"><button disabled={!!busy} onClick={() => runSelection('translate')}><Languages size={16} /> Translate</button><button disabled={!!busy} onClick={() => runSelection('explain')}><Sparkles size={16} /> Explain</button></div>{busy && taskRef.current?.kind === 'selection' && <div className="selection-lookup-busy" role="status"><span>{busy.label}</span><button onClick={cancelTask}>Cancel</button></div>}{!busy && selectionLookup.error && <p className="selection-lookup-message error" role="alert">{selectionLookup.error}</p>}{!busy && !selectionLookup.error && selectionLookup.status && <p className="selection-lookup-message">{selectionLookup.status}</p>}</div><SelectionResults results={selectionResults} /><div className="inspector-section"><small>HIGHLIGHT</small><HighlightControls activeColor={activeHighlightColor} onAdd={addHighlight} onRemove={removeSelectionHighlight} /></div><div className="inspector-section"><small>NOTE</small><textarea key={noteSelectionIdentity(paper.id, selection)} aria-label="Note for selected passage" aria-describedby="note-save-hint" placeholder="What should you remember?" value={noteDraft} onChange={event => updateNote(event.target.value, noteSelectionIdentity(paper.id, selection))} onBlur={() => void finishNoteEditing()} /><div className="note-save-actions"><span id="note-save-hint" className={workspaceSave.status === 'error' ? 'error' : undefined}>{workspaceSave.status === 'error' ? 'Not saved to disk' : workspaceSave.status === 'saving' ? 'Saving note…' : 'Notes save automatically'}</span><button className="button blue" onClick={saveNote}>{workspaceSave.status === 'error' ? 'Retry note save' : 'Save note'}</button></div></div><div className="inspector-section"><small>SAVED TERMINOLOGY</small><input placeholder="Approved translation" value={termDraft} disabled={glossarySaving} onChange={event => setTermDraft(event.target.value)} /><button className="button outline" disabled={glossarySaving || !trimLibraryText(termDraft)} onClick={addTerm}>Save term</button></div></div> : <div className="inspector-scroll"><p className="inspector-help">Select text in Paper, Reader, Original PDF, Overview summaries, or Full Translation to translate, explain, highlight, annotate, or save a term.</p>{paper && <><div className="inspector-section"><small>THIS PAPER</small><p>{paper.blocks.filter(block => block.bookmark).length} bookmarks · {paper.blocks.reduce((count, block) => count + (block.notes?.length || 0), 0) + (paper.pdfNotes?.length || 0) + (paper.viewNotes?.length || 0)} notes</p></div><div className="inspector-section"><small>QUICK ACTIONS</small><button className="inspector-link" onClick={openTranslationRange}>Choose translation range</button><button className="inspector-link" disabled={!canExport || !!busy} onClick={exportDefaultMarkdown}>{defaultExportLabel}</button><button className="inspector-link" onClick={() => openSettings()}>Local AI settings</button></div></>}</div>}</div><div className="inspector-supporting">{paper && (!selection || selection.scope === 'reader') && <ParagraphExplanation paper={paper} activeBlock={activeBlock} language={explanationLanguage} setLanguage={changeExplanationLanguage} result={paragraphExplanation} onExplain={explainBlock} busy={busy} />}{paper && <SavedAnnotations paper={paper} navigateBlockAnnotation={navigateBlockAnnotation} navigateView={navigateView} navigatePdf={navigatePdf} removeRecords={removeAnnotationRecords} />}</div></div></aside>
-    {selection?.showQuickLookup && !modal && (!inspector || focus) && <QuickSelection selection={selection} results={selectionResults} busy={busy} lookupBusy={Boolean(busy && taskRef.current?.kind === 'selection')} lookup={selectionLookup} activeColor={activeHighlightColor} quickTermOpen={quickTermOpen} termDraft={termDraft} termSaving={glossarySaving} setTermDraft={setTermDraft} onTranslate={() => runSelection('translate')} onExplain={() => runSelection('explain')} onHighlight={addHighlight} onRemoveHighlight={removeSelectionHighlight} onOpenTerm={() => { setTermDraft(selectionResults.translate || ''); setQuickTermOpen(true); }} onSaveTerm={addTerm} onCancelTerm={() => { setQuickTermOpen(false); setTermDraft(''); }} onMore={openSelectionInspector} onCancelTask={cancelTask} onClose={dismissQuickSelection} />}
+    <aside id="research-inspector" className={`inspector ${compactInspector ? 'inspector-drawer' : 'inspector-sidebar'}`} inert={Boolean(modal)}><div className="inspector-title"><div><h2>Research Inspector</h2><small>Selection, explanation, highlights, and notes</small></div><div className="row"><button id="inspector-undo-annotation" className="icon-button" title="Undo last highlight or note change" disabled={!canUndoAnnotation} onClick={() => undoLastChange('annotations')}><Undo2 size={16} /></button><button className="icon-button" aria-label={compactInspector ? 'Close inspector drawer' : 'Hide inspector'} onClick={() => { void finishNoteEditing(); setInspector(false); }}>{compactInspector ? <X size={16} /> : <PanelRightClose size={16} />}</button></div></div><div className="inspector-body"><div className="inspector-primary">{selection ? <div className="inspector-scroll"><div className="inspector-section"><small className="selection-meta"><span>{isPdfScope(selection.scope) ? `${selection.scope === 'paperPdf' ? 'PAPER · EXACT PDF' : 'ORIGINAL PDF'} · ${pdfPageLabel(selection).toUpperCase()}` : selection.id ? `SELECTED TEXT · BLOCK ${selection.id}` : `SELECTED TEXT · ${selection.scope === 'paperArticle' ? 'PAPER' : annotationLabel(selection).split(' · ')[0].toUpperCase()}`}</span><span>{selection.kind === 'translation' ? 'TRANSLATION' : 'ORIGINAL'}</span></small><blockquote className={`inspector-selection-quote${selection.scope === 'paperArticle' ? ' paper-article-quote' : ''}`} data-side={selection.kind}><span className="inspector-quote-text">{selection.quote ?? selection.text}</span></blockquote><div className="action-grid"><button disabled={lookupBlocked} onClick={() => runSelection('translate')}><Languages size={16} /> Translate</button><button disabled={lookupBlocked} onClick={() => runSelection('explain')}><Sparkles size={16} /> Explain</button></div>{lookupActivity && <div className="selection-lookup-busy" role="status"><span>{lookupActivity.label}</span><button onClick={cancelLookup}>{lookupActivity.parallel ? 'Cancel lookup' : 'Cancel'}</button></div>}{!lookupActivity && selectionLookup.error && <p className="selection-lookup-message error" role="alert">{selectionLookup.error}</p>}{!lookupActivity && !selectionLookup.error && selectionLookup.status && <p className="selection-lookup-message">{selectionLookup.status}</p>}</div><SelectionResults results={selectionResults} /><div className="inspector-section"><small>HIGHLIGHT</small><HighlightControls activeColor={activeHighlightColor} onAdd={addHighlight} onRemove={removeSelectionHighlight} /></div><div className="inspector-section"><small>NOTE</small><textarea key={noteSelectionIdentity(paper.id, selection)} aria-label="Note for selected passage" aria-describedby="note-save-hint" placeholder="What should you remember?" value={noteDraft} onChange={event => updateNote(event.target.value, noteSelectionIdentity(paper.id, selection))} onBlur={() => void finishNoteEditing()} /><div className="note-save-actions"><span id="note-save-hint" className={workspaceSave.status === 'error' ? 'error' : undefined}>{workspaceSave.status === 'error' ? 'Not saved to disk' : workspaceSave.status === 'saving' ? 'Saving note…' : 'Notes save automatically'}</span><button className="button blue" onClick={saveNote}>{workspaceSave.status === 'error' ? 'Retry note save' : 'Save note'}</button></div></div><div className="inspector-section"><small>SAVED TERMINOLOGY</small><input placeholder="Approved translation" value={termDraft} disabled={glossarySaving} onChange={event => setTermDraft(event.target.value)} /><button className="button outline" disabled={glossarySaving || !trimLibraryText(termDraft)} onClick={addTerm}>Save term</button></div></div> : <div className="inspector-scroll"><p className="inspector-help">Select text in Paper, Reader, Original PDF, Overview summaries, or Full Translation to translate, explain, highlight, annotate, or save a term.</p>{paper && <><div className="inspector-section"><small>THIS PAPER</small><p>{paper.blocks.filter(block => block.bookmark).length} bookmarks · {paper.blocks.reduce((count, block) => count + (block.notes?.length || 0), 0) + (paper.pdfNotes?.length || 0) + (paper.viewNotes?.length || 0)} notes</p></div><div className="inspector-section"><small>QUICK ACTIONS</small><button className="inspector-link" onClick={openTranslationRange}>Choose translation range</button><button className="inspector-link" disabled={!canExport || !!busy} onClick={exportDefaultMarkdown}>{defaultExportLabel}</button><button className="inspector-link" onClick={() => openSettings()}>Local AI settings</button></div></>}</div>}</div><div className="inspector-supporting">{paper && (!selection || selection.scope === 'reader') && <ParagraphExplanation paper={paper} activeBlock={activeBlock} language={explanationLanguage} setLanguage={changeExplanationLanguage} result={paragraphExplanation} onExplain={explainBlock} busy={busy} />}{paper && <SavedAnnotations paper={paper} navigateBlockAnnotation={navigateBlockAnnotation} navigateView={navigateView} navigatePdf={navigatePdf} removeRecords={removeAnnotationRecords} />}</div></div></aside>
+    {selection?.showQuickLookup && !modal && (!inspector || focus) && <QuickSelection selection={selection} results={selectionResults} busy={lookupBlocked} lookupActivity={lookupActivity} lookup={selectionLookup} activeColor={activeHighlightColor} quickTermOpen={quickTermOpen} termDraft={termDraft} termSaving={glossarySaving} setTermDraft={setTermDraft} onTranslate={() => runSelection('translate')} onExplain={() => runSelection('explain')} onHighlight={addHighlight} onRemoveHighlight={removeSelectionHighlight} onOpenTerm={() => { setTermDraft(selectionResults.translate || ''); setQuickTermOpen(true); }} onSaveTerm={addTerm} onCancelTerm={() => { setQuickTermOpen(false); setTermDraft(''); }} onMore={openSelectionInspector} onCancelTask={cancelLookup} onClose={dismissQuickSelection} />}
     {modal === 'paragraphEdit' && edit && <ParagraphEditor key={edit.paperId + ':' + edit.id} edit={edit} onChange={updateParagraphDraft} onCancel={cancelParagraphEdit} onSave={saveEdit} busy={!!busy} />}
     {modal && modal !== 'paragraphEdit' && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); dismissModal(); } }}><div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-busy={modal === 'onboarding' && onboardingFinishing} tabIndex={-1} className={`modal ${modal === 'onboarding' ? 'onboarding-modal' : modal === 'settings' ? 'settings-modal' : ''}`}><div className="modal-head"><h2 id="modal-title">{({ settings: 'Settings', setup: 'Local AI setup', onboarding: 'Getting Started', glossary: 'Saved Terminology', library: 'Paper Library', libraryLabel: 'Edit Library Label', more: 'More tools', range: 'Translation range', export: 'Export Options', clearData: 'Remove Saved Data', attachment: attachment.entry?.name, pdfComment: pdfComment?.kind })[modal]}</h2><button className="icon-button" aria-label="Close dialog" disabled={modal === 'onboarding' && (onboardingBusy || onboardingFinishing)} onClick={dismissModal}><X size={19} /></button></div>{modal === 'onboarding' && onboardingSaveError && <p className="onboarding-error" role="alert">{onboardingSaveError}</p>}<div className="modal-body" inert={modal === 'onboarding' && onboardingFinishing}>
       {setupWaitMessage && <p role="status">{setupWaitMessage}</p>}

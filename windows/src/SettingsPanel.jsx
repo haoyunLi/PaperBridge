@@ -5,6 +5,7 @@ import OllamaMemory from './OllamaMemory.jsx';
 import OpenAISettings from './OpenAISettings.jsx';
 import { ReadingAppearanceControls } from './ReadingAppearance.jsx';
 import { describeAdapter } from './hardwareDisplay.mjs';
+import { aiServiceStatus } from './aiSettings.mjs';
 import { isMineruReady } from '../electron/mineru-readiness.mjs';
 import { savedStyleGuide } from '../electron/translation-style.mjs';
 import { countCharacters } from './sectionHeadings.mjs';
@@ -49,6 +50,8 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const pdfOnly = settings.pdfExtractionMode === 'pdfOnly';
+  const openAI = settings.aiProvider === 'openai';
+  const providerLabel = openAI ? aiServiceStatus(settings.aiProvider, openAITools.consent).label : 'Local Ollama';
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -93,6 +96,15 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
     <nav className="settings-tabs" role="tablist" aria-label="Settings sections">{sections.map(([id, label, Icon], index) => <button
       key={id} id={`settings-tab-${id}`} role="tab" aria-controls={`settings-section-${id}`} aria-selected={section === id}
       tabIndex={section === id ? 0 : -1} onClick={() => chooseSection(id)} onKeyDown={event => navigateTabs(event, index)}><Icon size={16} />{label}</button>)}</nav>
+    <div className="settings-provider">
+      <span role="status" aria-label="Current AI service">{providerLabel}</span>
+      {openAI && openAITools.consent && <button type="button" className="button outline"
+        title="Stop active OpenAI requests and require permission before sending more text."
+        onClick={() => {
+          document.getElementById(`settings-tab-${section}`)?.focus({ preventScroll: true });
+          openAITools.onConsent(false);
+        }}>Revoke OpenAI consent</button>}
+    </div>
     {(pulling || message || error) && <div className="settings-download-status" role={error ? 'alert' : 'status'}>
       <div><strong>{pulling ? progress?.status || 'Preparing model download…' : error || message}</strong>
         {pulling && Number(progress?.total) > 0 && <progress aria-label="Model download progress" value={progress.completed || 0} max={progress.total} />}</div>
@@ -177,7 +189,11 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
           <button className="button outline" disabled={locked || archiveCleanup.busy} onClick={onRetryArchiveCleanup}>Retry archived PDF cleanup</button>
         </div>}
         {archiveCleanup.message && <p role={archiveCleanup.error ? 'alert' : 'status'}>{archiveCleanup.message}</p>}
-      </Group><Group title="Privacy"><p>Ollama requests stay on this PC. If OpenAI is selected and session permission is enabled, requested extracted text and relevant context are sent online; PDF files and image bytes are not uploaded. Clearing local data cannot recall text already sent.</p></Group></>}
+      </Group><Group title="Privacy">
+        <p>Ollama requests stay on this PC. With session permission, OpenAI receives the requested text and relevant context. Clearing local data cannot recall text already sent.</p>
+        <p>Selection requests include nearby text, the paper title and matching terminology. Full translations and summaries can send the extracted paper in batches. PDF files and image bytes stay on this PC.</p>
+        <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noreferrer">OpenAI data controls</a>
+      </Group></>}
     </div>
   </div>;
 }

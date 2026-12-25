@@ -27,14 +27,24 @@ async function run() {
     for (const url of [...allowed, ...blocked]) {
       await page.evaluate(url => { window.open(url, '_blank'); }, url);
     }
-    const deadline = Date.now() + 5000;
-    let opened;
-    do {
-      opened = await app.evaluate(() => global.__officialBrowserLinks);
-      if (opened.length === allowed.length) break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    } while (Date.now() < deadline);
-    assert.deepEqual(opened, allowed);
+    async function expectBrowserLinks(expected) {
+      const deadline = Date.now() + 5000;
+      let opened;
+      do {
+        opened = await app.evaluate(() => global.__officialBrowserLinks);
+        if (opened.length >= expected.length) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      } while (Date.now() < deadline);
+      assert.deepEqual(opened, expected);
+    }
+    await expectBrowserLinks(allowed);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Local Data', exact: true }).click();
+    const controls = page.getByRole('link', { name: 'OpenAI data controls', exact: true });
+    const dataControlsURL = 'https://developers.openai.com/api/docs/guides/your-data';
+    assert.equal(await controls.getAttribute('href'), dataControlsURL);
+    await controls.click();
+    await expectBrowserLinks([...allowed, dataControlsURL]);
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, 'External links must not create an Electron child window');
     console.log('Electron new-window handling opened only approved release history, Ollama and OpenAI pages through the stubbed system browser and rejected other destinations.');
   } finally { await app?.close(); }

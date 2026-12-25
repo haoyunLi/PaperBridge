@@ -37,7 +37,12 @@ async function run() {
   try {
     await launch();
     await openModels();
+    const provider = page.getByRole('status', { name: 'Current AI service' });
+    const revoke = page.getByRole('button', { name: 'Revoke OpenAI consent', exact: true });
+    assert.equal(await provider.innerText(), 'Local Ollama');
     await page.getByLabel('AI provider').selectOption('openai');
+    assert.equal(await provider.innerText(), 'OpenAI Paused');
+    assert.equal(await revoke.count(), 0);
     const input = page.getByLabel('New OpenAI API key');
     await input.fill('invalid fixture with spaces');
     await input.press('Enter');
@@ -67,7 +72,13 @@ async function run() {
     await page.getByRole('status').filter({ hasText: 'Key saved with Windows credential encryption' }).waitFor();
     assert.equal(await input.inputValue(), '');
     assert.equal(await page.getByRole('option', { name: 'fixture-discovered-model' }).count(), 0);
-    await page.getByLabel('I allow this text to be sent to OpenAI for this session').check();
+    const consent = page.getByLabel('I allow this text to be sent to OpenAI for this session');
+    await consent.check();
+    await revoke.waitFor();
+    await consent.uncheck();
+    await page.getByText('OpenAI text access is paused.', { exact: true }).waitFor();
+    assert.equal(await revoke.count(), 0);
+    await consent.check();
     await page.getByText('OpenAI text access is enabled for this app session.', { exact: true }).waitFor();
     assert.equal(await page.locator('.service').textContent(), '● OpenAI Online');
     await page.getByLabel('Translation model ID').fill('gpt-translation-fixture');
@@ -157,35 +168,47 @@ async function run() {
     // the renderer task and prevent the next paragraph from being submitted.
     await app.evaluate(({ ipcMain }) => {
       globalThis.__paperBridgeOpenAIRequests = [];
-      globalThis.__paperBridgeReleaseDelayedRequest = null;
+      globalThis.__paperBridgeDelayedRequests = [];
       ipcMain.removeHandler('openai:generate');
       ipcMain.handle('openai:generate', (_event, payload) => {
         globalThis.__paperBridgeOpenAIRequests.push(payload);
-        return new Promise(resolve => { globalThis.__paperBridgeReleaseDelayedRequest = () => resolve('不得保存的迟到译文'); });
+        return new Promise(resolve => { globalThis.__paperBridgeDelayedRequests.push(resolve); });
       });
     });
     await page.getByRole('button', { name: 'Resume Translation', exact: true }).click();
     await waitFor(async () => (await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length)) === 1, 'delayed OpenAI request');
+    await selectFirstSentence();
+    await inspector.getByRole('button', { name: 'Explain', exact: true }).click();
+    await waitFor(async () => (await app.evaluate(() => globalThis.__paperBridgeDelayedRequests.length)) === 2, 'independent OpenAI lookup');
     await openModels();
-    const consent = page.getByLabel('I allow this text to be sent to OpenAI for this session');
-    await consent.uncheck();
+    const localData = page.getByRole('tab', { name: 'Local Data', exact: true });
+    await localData.click();
+    assert.equal(await provider.innerText(), 'OpenAI Online');
+    await revoke.press('Enter');
+    await revoke.waitFor({ state: 'detached' });
+    assert.equal(await provider.innerText(), 'OpenAI Paused');
+    assert.ok(await localData.evaluate(tab => tab === document.activeElement));
+    await page.getByRole('tab', { name: 'Models', exact: true }).click();
+    assert.equal(await consent.isChecked(), false);
     await page.getByText('OpenAI text access is paused.', { exact: true }).waitFor();
-    await app.evaluate(() => globalThis.__paperBridgeReleaseDelayedRequest());
+    await app.evaluate(() => {
+      for (const finish of globalThis.__paperBridgeDelayedRequests) finish('不得保存的迟到译文');
+    });
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('button', { name: 'Set up translation', exact: true }).waitFor();
-    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1, 'Consent revocation must stop the remaining queue');
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2, 'Consent revocation must stop both requests and the remaining queue');
     assert.equal(await page.getByText('不得保存的迟到译文', { exact: true }).count(), 0, 'A cancelled late response must be discarded');
     await page.getByRole('button', { name: 'Paper', exact: true }).click();
     await inspector.locator('blockquote').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
     await selectFirstSentence();
     await inspector.getByText('在线选区缓存译文', { exact: true }).waitFor();
-    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1, 'Reselecting a cached online result must not send text while consent is paused');
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2, 'Reselecting a cached online result must not send text while consent is paused');
     await explainBlock.click();
     await explain.click();
     await explanation.getByText('在线测试译文', { exact: true }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0, 'Opening a saved explanation works without renewing cloud consent.');
-    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1);
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2);
 
     // A provider-wide authorization/quota/model failure is not a paragraph
     // error: the batch must stop after one request instead of repeating it.

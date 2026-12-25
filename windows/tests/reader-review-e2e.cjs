@@ -20,7 +20,7 @@ async function waitFor(predicate, label, timeout = 10000) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function selectText(page, selector, quote) {
+async function selectText(page, selector, quote, preview = '.inspector blockquote') {
   await page.locator(selector).scrollIntoViewIfNeeded();
   await page.evaluate(({ selector, quote }) => {
     const host = document.querySelector(selector);
@@ -40,7 +40,7 @@ async function selectText(page, selector, quote) {
     const selected = window.getSelection(); selected.removeAllRanges(); selected.addRange(range);
     host.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   }, { selector, quote });
-  await page.waitForFunction(value => document.querySelector('.inspector blockquote')?.textContent === value, quote);
+  await page.waitForFunction(({ preview, quote }) => document.querySelector(preview)?.textContent === quote, { preview, quote });
 }
 
 async function run() {
@@ -65,6 +65,7 @@ async function run() {
     { text: 'Queue closing paragraph summarizes the study results.' }
   ].map((block, index) => ({ id: index + 1, status: 'pending', translation: '', ...block }));
   const queueRequests = [];
+  const closingLookups = [];
   let queuePhase = '';
   const ollama = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -78,6 +79,15 @@ async function run() {
         const payload = JSON.parse(body);
         requests.push(payload);
         const reply = output => { if (!response.destroyed) response.end(JSON.stringify({ response: output, done: true })); };
+        if (queuePhase === 'priority' && payload.prompt.includes('Selected text:\nQueue closing paragraph\n')) {
+          const lookup = { release: () => reply('Explanation of the closing paragraph.') };
+          closingLookups.push(lookup);
+          response.on('close', () => { if (!response.writableEnded) lookup.aborted = true; });
+          return;
+        }
+        if (queuePhase === 'priority' && payload.prompt.includes('glossary entry: Queue opening paragraph\n')) {
+          return reply('开篇段落');
+        }
         const block = queuePhase && queueBlocks.find(item => payload.prompt.endsWith(`\n${item.text}`));
         if (block) {
           const item = { id: block.id, release: () => reply(`段落 ${block.id} 的译文。`) };
@@ -368,9 +378,52 @@ async function run() {
     await range();
     assert.equal(await prioritize().isDisabled(), true, 'the in-flight block and an earlier failure are outside the remaining queue');
     await button('Close dialog').click();
+
+    // Block 2 has finished, block 6 is in flight and block 8 is still queued.
+    // The lookup has its own cancellation and cache, even with the same Ollama model.
+    const inspector = page.locator('.inspector');
+    if (await button('Show Research Inspector').isVisible()) await button('Show Research Inspector').click();
+    const explain = inspector.getByRole('button', { name: 'Explain', exact: true });
+    const translate = inspector.getByRole('button', { name: 'Translate', exact: true });
+    await selectText(page, '#block-8 .source-text', 'Queue closing paragraph');
+    await explain.click({ timeout: 5000 });
+    await waitFor(() => closingLookups[0], 'lookup during a held translation');
+    await inspector.getByRole('button', { name: 'Cancel lookup', exact: true }).click({ timeout: 5000 });
+    await waitFor(() => closingLookups[0].aborted, 'cancel lookup only');
+    assert.ok(!queueRequests[3].aborted);
+    await queueProgress().getByText('2 of 5 processed · 1 failed', { exact: true }).waitFor();
+
+    await explain.click();
+    await waitFor(() => closingLookups[1], 'retry the cancelled lookup');
+    await selectText(page, '#block-2 .source-text', 'Queue opening paragraph');
+    await waitFor(() => closingLookups[1].aborted, 'changing the selection aborts its old lookup');
+    await translate.click();
+    await inspector.getByText('开篇段落', { exact: true }).waitFor({ timeout: 5000 });
+    const beforeCachedLookup = requests.length;
+    await translate.click();
+    await inspector.getByText('Using cached quick lookup.', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(requests.length, beforeCachedLookup);
+    assert.equal(await inspector.locator('.inspector-result.explain').count(), 0);
+    assert.ok(!queueRequests[3].aborted);
+
+    await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
+    await selectText(page, '#block-8 .source-text', 'Queue closing paragraph', '.quick-selection-head strong');
+    const quick = page.getByRole('dialog', { name: 'Quick selection' });
+    const quickExplain = quick.getByRole('button', { name: 'Explain', exact: true });
+    await quickExplain.click({ timeout: 5000 });
+    await waitFor(() => closingLookups[2], 'lookup from the floating selection panel');
+    await quick.getByRole('button', { name: 'Cancel lookup', exact: true }).click({ timeout: 5000 });
+    await waitFor(() => closingLookups[2].aborted, 'cancel floating lookup only');
+    assert.ok(!queueRequests[3].aborted);
+    await quickExplain.click();
+    await waitFor(() => closingLookups[3], 'retry lookup before stopping the translation');
     await button('Stop').click();
     await page.getByText('Translation stopped. Completed blocks are kept.', { exact: true }).waitFor();
     await waitFor(() => queueRequests[3].aborted && savedQueue()[1].status === 'ok' && savedQueue()[4].status === 'failed', 'the completed and failed block states to persist');
+    assert.ok(!closingLookups[3].aborted, 'Stop should leave a concurrent selection lookup running');
+    closingLookups[3].release();
+    await quick.getByText('Explanation of the closing paragraph.', { exact: true }).waitFor({ timeout: 5000 });
+    assert.deepEqual(queueRequests.map(item => item.id), [2, 2, 5, 6]);
     assert.equal(savedQueue()[5].status, 'pending');
 
     await app.close();
@@ -390,6 +443,7 @@ async function run() {
     throw error;
   } finally {
     heldA?.release();
+    for (const lookup of closingLookups) lookup.release();
     fs.writeFileSync(path.join(artifacts, 'reader-review-requests.json'), JSON.stringify(requests, null, 2));
     await app?.close();
     ollama.closeAllConnections();

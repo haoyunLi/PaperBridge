@@ -146,7 +146,7 @@ async function run() {
     await page.getByRole('button', { name: 'Translate Paper', exact: true }).click();
     await waitFor(() => generationRequests.length === 1, 'delayed translation request');
     await expectMenus({ openPdf: false, export: false, primaryTask: false, generateSummary: false, generateFullTranslation: false,
-      translateSelection: false, explainSelection: false, summary: true, find: true, highlightSelection: true });
+      translateSelection: true, explainSelection: true, summary: true, find: true, highlightSelection: true });
     generationRequests[0].end(JSON.stringify({ response: '摘要', done: true }));
     await waitFor(() => generationRequests.length === 2, 'body translation after heading');
     await expectMenus({ openPdf: false, export: false, primaryTask: false, generateSummary: false, generateFullTranslation: false });

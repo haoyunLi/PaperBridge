@@ -1,6 +1,14 @@
 # PaperBridge macOS 1.10.0 与 Windows 0.2 功能逐项映射
 
-截至 2026-11-28，已逐项复查 GitHub 上 macOS 1.10.0 的原生功能。1.9 固定基线共 **111 项，108 项对齐，3 项部分对齐**。1.9.1 另有 12 项增量全部对齐，1.9.2 至 1.10.0 另有 21 项全部对齐。[Mac 源码](https://github.com/haoyunLi/PaperBridge/tree/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge) · [1.9.1 增量](MAC_1_9_1_GAPS.md) · [1.10.0 增量](MAC_1_10_GAPS.md)
+截至 2026-12-25，已逐项复查 GitHub 上 macOS 1.10.0 的原生功能。1.9 固定基线共 **111 项，108 项对齐，3 项部分对齐**。1.9.1 另有 12 项增量全部对齐，1.9.2 至 1.10.0 另有 21 项全部对齐。[Mac 源码](https://github.com/haoyunLi/PaperBridge/tree/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge) · [1.9.1 增量](MAC_1_9_1_GAPS.md) · [1.10.0 增量](MAC_1_10_GAPS.md)
+
+### 12 月复查的额外操作
+
+| Mac 操作 | Windows 0.2.162 | 验证 |
+| --- | --- | --- |
+| [翻译过程中查询选区](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/PaperReaderViewModel+Selection.swift#L307-L343) | 在阅读器和浮动工具栏查词或解释，换选区取消旧查询。停止正文翻译与取消查词彼此独立。 | [两种取消顺序、缓存及重开](tests/reader-review-e2e.cjs) · [本机并行查词](tests/live-parallel-lookup.cjs) |
+| [正文和摘要复用相同译文](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/PaperReaderViewModel.swift#L1919-L1943) | 同一请求可复用成功译文，摘要中重复出现的主张仍各自保留编号和证据，模型改变后重新翻译。 | [模型请求计数和引文](tests/summary-e2e.cjs) |
+| [查看并撤销云端授权](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Views/SettingsView.swift#L148-L168) | 在任意设置页查看 AI 服务状态并撤销 OpenAI 授权，同时取消进行中的请求。本地数据页提供隐私说明和文档入口。 | [本地模拟在线请求](tests/openai-settings-e2e.cjs) · [官方链接](tests/official-links-e2e.cjs) |
 
 | 剩余项目 | 已实测 | 仍待验证或完成 |
 | --- | --- | --- |

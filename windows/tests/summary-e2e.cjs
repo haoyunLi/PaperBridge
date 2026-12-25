@@ -16,6 +16,8 @@ async function run() {
   const tail = 'At the end of the Montre\u0301al study the test failed under low visibility conditions.';
   const headingQuote = 'Measurement Uncertainty Across Independent Replicates';
   const numberedHeading = '2. ' + headingQuote;
+  const calibration = 'We calibrated the same detector under three independent conditions.';
+  const repeatedClaim = 'The paper discusses calibration uncertainty';
   const unvalidated = 'The appendix reported a separate measurement without a confidence interval.';
   const longParagraph = `${'Repeated measurements reproduced the control. '.repeat(340)}${tail} ${unvalidated}`;
   const references = 'This reference entry must never be sent to the summary model.';
@@ -41,7 +43,9 @@ async function run() {
     if (prompt.startsWith('Summarize this academic paper excerpt')) {
       requests.push({ kind: 'excerpt', model, payload, options });
       if (payload.includes(numberedHeading)) {
-        return response.end(JSON.stringify({ done: true, response: JSON.stringify({ claims: [claim('The paper discusses calibration uncertainty', 1, headingQuote)] }) }));
+        return response.end(JSON.stringify({ done: true, response: JSON.stringify({ claims: [
+          claim(repeatedClaim, 1, headingQuote), claim(repeatedClaim, 2, calibration), claim(calibration, 2, calibration)
+        ] }) }));
       }
       if (regenerate === 'cutoff') return response.end('{"response":"Incomplete replacement","done":true,"done_reason":"length"}');
       if (regenerate === 'hold') { held = response; return; }
@@ -235,12 +239,32 @@ async function run() {
     assert.deepEqual(saved.summary.claims.flatMap(item => item.sources), [{ paragraphID: 1, quote: opening }, { paragraphID: 3, quote: tail }]);
     await revealSidebarSource(page);
     await openPasteText(page);
-    await page.locator('.paste-area').fill(numberedHeading + '\n\nWe calibrated the same detector under three independent conditions.');
-    await loadPastedText(page, { view: 'Paper' });
+    await page.locator('.paste-area').fill(numberedHeading + '\n\n' + calibration);
+    await loadPastedText(page, { view: 'Reader' });
+    const beforeReader = translated;
+    await page.locator('#block-2').getByRole('button', { name: 'Paragraph actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
+    await page.locator('.reader-list').getByText(/Translation pass finished/).waitFor();
+    assert.equal(translated, beforeReader + 1);
+    const readerTranslation = `摘要译文 ${translated}`;
     await openSummaryFromMenu();
     await page.getByText('Summary saved. Only exact-match source quotations are linked.', { exact: true }).waitFor();
+    assert.equal(translated, beforeReader + 2, 'Translate the repeated claim once and reuse the Reader translation for the third claim');
+    const repeatedTranslation = `摘要译文 ${translated}`;
+    const visibleClaims = await page.locator('.summary-card.translated li').allTextContents();
+    assert.deepEqual(visibleClaims.map(text => text.trim()), [repeatedTranslation, repeatedTranslation, readerTranslation]);
+    assert.deepEqual(await page.locator('.evidence-claim blockquote').allTextContents(), [headingQuote, calibration, calibration]);
     await readSource(1, headingQuote);
     await page.locator('#block-1.heading-block.current').waitFor();
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Models', exact: true }).click();
+    await page.getByLabel('Translation model', { exact: true }).selectOption(summaryModel);
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    const beforeModelChange = requests.length;
+    await openSummaryFromMenu();
+    await page.locator('.summary-card.translated li').nth(2).waitFor();
+    const newTranslations = requests.slice(beforeModelChange).filter(item => item.kind === 'translation');
+    assert.deepEqual(newTranslations.map(item => item.model), [summaryModel, summaryModel], 'A new model must translate both distinct texts again');
     // An older Markdown summary can still have validated citations while using damaged scientific notation.
     await app.close(); app = null;
     const legacyId = 'd'.repeat(64);

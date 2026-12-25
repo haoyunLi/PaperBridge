@@ -1,5 +1,11 @@
 # Windows AMD 真机回归
 
+## 2026-12-25 · 公开下载与并行查词
+
+从 GitHub 下载 0.2.156 安装包及便携包，核对两者的文件长度、SHA-256 和版本。在本机从便携包正常启动，约 4 秒出现首次引导。使用 RX 7800 XT 和 DirectML 识别不含文字层的中文路径光谱扫描件，约 12.3 秒得到 4 块内容，TranslateGemma 4B 译出「碳膜产生了 532 nm 的峰值。」重开后保留译文。另在[全新 Windows](https://github.com/haoyunLi/PaperBridge/actions/runs/51770247174) 安装公开 Setup，取消后重新安装 MinerU 4.1.7，下载 4B 模型并用 CPU 完成扫描件翻译。
+
+在 0.2.162 打包版翻译六段英文时，选中第四段电学句子中的 current。取消查词，再按 Ctrl+Shift+T 得到「电流」，此时正文仍在翻译。再次点击查词，命中缓存。真实 Ollama 共收到两次选区请求，包括已取消的第一次。报告模型占用显存 2,875,656,764 字节。正文译文保留 300 K、1.25 V 和 p = 0.08，关闭再打开后六段译文逐字一致。[复测脚本](tests/live-parallel-lookup.cjs) 通过 `npm run test:live-parallel-lookup` 运行，需要已安装并启动本机 Ollama 以及 `translategemma:4b`。设置 `PAPERBRIDGE_TEST_EXECUTABLE` 可指定解包后的程序。
+
 ## 用原文核对段落解释
 
 原生 Mac 1.10.0 在同一个段落依次用英文解释、重复解释、改用简体中文、切回英文，真实 4B 模型共收到两次请求。Windows 0.2.158 仅前两次点击就发出两次请求。0.2.159 用原文、解释语言、服务和模型确定能否复用；单独的「Generate new explanation」可以重新生成。对已保存的在线解释，关闭本次云端授权后仍可查看。[Mac 操作与模型计数](https://github.com/haoyunLi/PaperBridge/actions/runs/46157540435) · [段落操作回归](tests/reader-actions-e2e.cjs) · [在线权限回归](tests/openai-settings-e2e.cjs)
