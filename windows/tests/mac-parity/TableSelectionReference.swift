@@ -24,7 +24,6 @@ func nativeTableSelectionQuote() throws -> String {
         getSelection().addRange(range);
         table.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
         """
-    controller.addUserScript(WKUserScript(source: selectCells, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     let config = WKWebViewConfiguration()
     config.userContentController = controller
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
@@ -34,11 +33,29 @@ func nativeTableSelectionQuote() throws -> String {
     window.orderFrontRegardless()
     defer { window.orderOut(nil) }
     let table = "<table><thead><tr><th>Method</th><th>Score</th></tr></thead><tbody><tr><td>Attention</td><td>42</td></tr></tbody></table>"
-    view.loadHTMLString(MarkdownPreviewHTMLRenderer.render(markdown: table, title: "Cell selection"), baseURL: nil)
+    // The 1.11 coordinator ignores messages from replaced and still-loading
+    // previews. Drive the same navigation lifecycle as MarkdownPreviewView.
+    view.navigationDelegate = receiver
+    receiver.loadID = UUID()
+    receiver.isLoading = true
+    receiver.activeNavigation = view.loadHTMLString(
+        MarkdownPreviewHTMLRenderer.render(markdown: table, title: "Cell selection"), baseURL: nil
+    )
     let deadline = Date().addingTimeInterval(60)
-    while quote == nil && Date() < deadline {
+    while receiver.isLoading && Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
+    guard !receiver.isLoading else {
+        throw NSError(domain: "TableSelectionReference", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "The native Markdown preview did not finish its navigation."
+        ])
+    }
+    var scriptError: Error?
+    view.evaluateJavaScript(selectCells) { _, error in scriptError = error }
+    while quote == nil && scriptError == nil && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    if let scriptError { throw scriptError }
     guard let quote else {
         throw NSError(domain: "TableSelectionReference", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "The native Markdown preview did not report the selection across table rows."
