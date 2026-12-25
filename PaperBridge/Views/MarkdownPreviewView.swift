@@ -17,6 +17,22 @@ struct MarkdownPreviewView: NSViewRepresentable {
     var onNavigationFailure: (() -> Void)?
     var onSelection: ((ReaderTextSelection) -> Void)?
 
+    // Every embedded equation or table gets its own web view. Share the
+    // immutable bundled script instead of reading it on each creation.
+    private static let mathJaxScript: WKUserScript? = {
+        guard let url = Bundle.main.url(forResource: "tex-svg-full", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+    }()
+
+    struct RenderInput: Equatable {
+        let markdown: String
+        let title: String
+        let resourceDirectory: URL?
+        let presentation: MarkdownPreviewPresentation
+        let appearance: ReadingAppearance?
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -56,17 +72,8 @@ struct MarkdownPreviewView: NSViewRepresentable {
             )
         )
 
-        if let mathJaxURL = Bundle.main.url(
-            forResource: "tex-svg-full",
-            withExtension: "js"
-        ), let mathJaxSource = try? String(contentsOf: mathJaxURL, encoding: .utf8) {
-            configuration.userContentController.addUserScript(
-                WKUserScript(
-                    source: mathJaxSource,
-                    injectionTime: .atDocumentEnd,
-                    forMainFrameOnly: true
-                )
-            )
+        if let script = Self.mathJaxScript {
+            configuration.userContentController.addUserScript(script)
         }
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -79,33 +86,39 @@ struct MarkdownPreviewView: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.selectionScope = selectionScope
-        context.coordinator.defaultSelectionSide = defaultSelectionSide
-        context.coordinator.onSelection = onSelection
-        context.coordinator.annotations = annotations
-        context.coordinator.navigationRequest = navigationRequest
-        context.coordinator.onNavigationFailure = onNavigationFailure
-        context.coordinator.onPositionChange = onPositionChange
-        if context.coordinator.lastFingerprint == nil {
-            context.coordinator.savedPosition = readingPosition
-        }
+        let coordinator = context.coordinator
+        coordinator.selectionScope = selectionScope
+        let sideChanged = coordinator.defaultSelectionSide != defaultSelectionSide
+        coordinator.defaultSelectionSide = defaultSelectionSide
+        coordinator.onSelection = onSelection
+        let annotationsChanged = coordinator.annotations != annotations
+        coordinator.annotations = annotations
+        coordinator.navigationRequest = navigationRequest
+        coordinator.onNavigationFailure = onNavigationFailure
+        coordinator.onPositionChange = onPositionChange
 
-        let annotationSignature = annotations.map {
-            "\($0.id.uuidString)|\($0.highlightColor?.rawValue ?? "")|\($0.note)|\($0.quote)|\($0.rangeLocation)|\($0.rangeLength)"
-        }.joined(separator: "|")
-        let fingerprint = Hashing.sha256(
-            markdown + "|" + title + "|" + (resourceDirectory?.path ?? "") + "|" +
-                presentation.rawValue + "|\(readingAppearance?.clamped.fontSize ?? 17)|\(readingAppearance?.clamped.lineSpacing ?? 5)|\(readingAppearance?.clamped.contentWidth ?? 920)"
-        )
-        let annotationsChanged = context.coordinator.annotationSignature != annotationSignature
-        context.coordinator.annotationSignature = annotationSignature
-        guard context.coordinator.lastFingerprint != fingerprint else {
-            if annotationsChanged, !context.coordinator.isLoading { context.coordinator.applyAnnotations(in: webView) }
-            context.coordinator.navigateIfNeeded(in: webView)
+        // Most updates only change position, selection or notes. Skip the
+        // full Markdown copy, digest and render for an unchanged document.
+        let input = RenderInput(markdown: markdown, title: title, resourceDirectory: resourceDirectory,
+                                presentation: presentation, appearance: readingAppearance?.clamped)
+        guard coordinator.renderInput != input else {
+            if !coordinator.isLoading && (annotationsChanged || sideChanged) {
+                coordinator.applyAnnotations(in: webView)
+            }
+            coordinator.navigateIfNeeded(in: webView)
             return
         }
-        context.coordinator.lastFingerprint = fingerprint
-
+        if coordinator.renderInput == nil { coordinator.savedPosition = readingPosition }
+        let capturePosition = webView.url != nil && !coordinator.isLoading
+        let loadID = UUID()
+        coordinator.renderInput = input
+        coordinator.loadID = loadID
+        coordinator.isLoading = true
+        coordinator.activeNavigation = nil
+        let fingerprint = Hashing.sha256(
+            markdown + "|" + title + "|" + (resourceDirectory?.path ?? "") + "|" +
+                presentation.rawValue + "|\(input.appearance?.fontSize ?? 17)|\(input.appearance?.lineSpacing ?? 5)|\(input.appearance?.contentWidth ?? 920)"
+        )
         let html = MarkdownPreviewHTMLRenderer.render(
             markdown: markdown,
             title: title,
@@ -113,24 +126,22 @@ struct MarkdownPreviewView: NSViewRepresentable {
             appearance: readingAppearance
         )
         let root = usableResourceDirectory() ?? previewCacheDirectory()
-        context.coordinator.allowedRoot = root.standardizedFileURL
+        coordinator.allowedRoot = root.standardizedFileURL
 
-        let coordinator = context.coordinator
-        let load = {
-            guard coordinator.lastFingerprint == fingerprint else { return }
-            coordinator.isLoading = true
+        let load = { [weak coordinator, weak webView] in
+            guard let coordinator, let webView, coordinator.loadID == loadID else { return }
             do {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 let previewURL = root.appendingPathComponent(".paperbridge-preview-\(fingerprint.prefix(16)).html")
                 try Data(html.utf8).write(to: previewURL, options: .atomic)
-                webView.loadFileURL(previewURL, allowingReadAccessTo: root)
+                coordinator.activeNavigation = webView.loadFileURL(previewURL, allowingReadAccessTo: root)
             } catch {
-                webView.loadHTMLString(html, baseURL: root)
+                coordinator.activeNavigation = webView.loadHTMLString(html, baseURL: root)
             }
         }
-        if webView.url != nil, !coordinator.isLoading {
-            webView.evaluateJavaScript("window.paperBridge?.snapshot()") { value, _ in
-                guard coordinator.lastFingerprint == fingerprint else { return }
+        if capturePosition {
+            webView.evaluateJavaScript("window.paperBridge?.snapshot()") { [weak coordinator] value, _ in
+                guard let coordinator, coordinator.loadID == loadID else { return }
                 if let position = Coordinator.decodePosition(value) { coordinator.savedPosition = position }
                 load()
             }
@@ -140,8 +151,17 @@ struct MarkdownPreviewView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.stopLoading()
+        // A pending JavaScript snapshot must not start another load after close.
+        coordinator.loadID = nil
+        coordinator.activeNavigation = nil
+        coordinator.renderInput = nil
+        coordinator.annotations = []
+        coordinator.navigationRequest = nil
+        coordinator.onPositionChange = nil
+        coordinator.onSelection = nil
+        coordinator.onNavigationFailure = nil
         webView.navigationDelegate = nil
+        webView.stopLoading()
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Coordinator.selectionMessageName
         )
@@ -210,25 +230,50 @@ struct MarkdownPreviewView: NSViewRepresentable {
             }
           }, true);
 
-          const blocks = () => Array.from(document.querySelectorAll(blockSelector));
+          // The WebView can outlive many selection, scroll, and note changes.
+          // Build indexes lazily; MathJax or newly inserted content can change them.
+          let cachedBlocks, anchors, bottoms = [];
+          function resetLayout() { bottoms = []; }
+          function invalidate() {
+            cachedBlocks = anchors = null;
+            resetLayout();
+          }
+          const mutations = new MutationObserver(invalidate);
+          mutations.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+          window.addEventListener('resize', resetLayout);
+          document.addEventListener('load', resetLayout, true);
+          document.fonts?.addEventListener('loadingdone', resetLayout);
+          const article = document.querySelector('article');
+          if (article) new ResizeObserver(resetLayout).observe(article);
+          function blocks() {
+            // A caller may query synchronously, before the observer callback runs.
+            if (mutations.takeRecords().length) invalidate();
+            return cachedBlocks ??= Array.from(document.querySelectorAll(blockSelector));
+          }
+
           let defaultSide = 'original';
           const isTranslation = block => defaultSide === 'translation' || !!block.closest('.paperbridge-translation');
-          function key(block) {
-            let hash = 2166136261;
-            for (const char of block.textContent || '') hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
-            return `${isTranslation(block) ? 't' : 'o'}:${hash >>> 0}`;
-          }
           function locator(block) {
-            return locators().get(block);
+            return indexFor(blocks()).byBlock.get(block);
           }
-          function locators() {
-            const counts = new Map(), result = new Map();
-            blocks().forEach(block => {
-              const hash = key(block), ordinal = counts.get(hash) || 0;
-              counts.set(hash, ordinal + 1);
-              result.set(block, `web:block:${hash}:${ordinal}`);
-            });
-            return result;
+          function indexFor(candidates) {
+            if (anchors) return anchors;
+            const counts = new Map(), byBlock = new Map(), byID = new Map();
+            const byText = { original: new Map(), translation: new Map() };
+            for (const block of candidates) {
+              const source = block.textContent || '', translated = isTranslation(block);
+              let hash = 2166136261;
+              for (const char of source) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+              const key = `${translated ? 't' : 'o'}:${hash >>> 0}`;
+              const ordinal = counts.get(key) || 0;
+              counts.set(key, ordinal + 1);
+              const id = `web:block:${key}:${ordinal}`;
+              byBlock.set(block, id);
+              byID.set(id, block);
+              const side = translated ? byText.translation : byText.original;
+              side.set(source, side.has(source) ? null : block); // Ambiguous fallback.
+            }
+            return anchors = { byBlock, byID, byText };
           }
           function textRange(root, start, length) {
             if (start < 0 || length <= 0) return null;
@@ -246,19 +291,19 @@ struct MarkdownPreviewView: NSViewRepresentable {
             return range;
           }
           function resolve(entry) {
-            const article = document.querySelector('article');
             const candidates = blocks();
             let root = null;
-            if (entry.locator === 'web:article') root = article;
+            if (entry.locator === 'web:article') root = document.querySelector('article');
             else if (entry.locator?.startsWith('web:block:')) {
-              const ids = locators();
-              root = candidates.find(b => ids.get(b) === entry.locator);
+              root = indexFor(candidates).byID.get(entry.locator);
             }
             else if (/^web:\d+$/.test(entry.locator || '')) root = candidates[Number(entry.locator.slice(4))];
+            if (root && entry.locator !== 'web:article' && entry.side &&
+                isTranslation(root) !== (entry.side === 'translation')) root = null;
             if (root && entry.context && root.textContent !== entry.context) root = null;
             if (!root && entry.context) {
-              const matches = candidates.filter(b => b.textContent === entry.context && isTranslation(b) === (entry.side === 'translation'));
-              if (matches.length === 1) root = matches[0];
+              const side = entry.side === 'translation' ? 'translation' : 'original';
+              root = indexFor(candidates).byText[side].get(entry.context);
             }
             if (!root) return null;
             const source = root.textContent || '';
@@ -271,9 +316,22 @@ struct MarkdownPreviewView: NSViewRepresentable {
           }
           function snapshot() {
             const candidates = blocks();
-            const index = candidates.findIndex(b => b.getBoundingClientRect().bottom > 0);
-            const block = candidates[index];
-            return { x: window.scrollX, y: window.scrollY, blockIndex: index,
+            const y = window.scrollY;
+            // Lazily measure only as far as we have read. Prefix maxima keep
+            // binary search correct even for nested blocks and table cells.
+            let bottom = bottoms.at(-1) ?? -Infinity;
+            while (bottoms.length < candidates.length && bottom <= y) {
+              const rect = candidates[bottoms.length].getBoundingClientRect();
+              if (rect.height || rect.width) bottom = Math.max(bottom, rect.bottom + y);
+              bottoms.push(bottom);
+            }
+            let low = 0, high = bottoms.length;
+            while (low < high) {
+              const mid = Math.floor((low + high) / 2);
+              if (bottoms[mid] > y) high = mid; else low = mid + 1;
+            }
+            const block = candidates[low];
+            return { x: window.scrollX, y, blockIndex: block ? low : -1,
                      blockText: block?.textContent || null, offset: block?.getBoundingClientRect().top || 0 };
           }
           function restore(position) {
@@ -289,7 +347,9 @@ struct MarkdownPreviewView: NSViewRepresentable {
           }
           window.paperBridge = {
             locator, snapshot, restore,
-            setDefaultSide(side) { defaultSide = side; },
+            setDefaultSide(side) {
+              if (side !== defaultSide) { defaultSide = side; anchors = null; }
+            },
             applyAnnotations(entries) {
               if (!window.CSS?.highlights || typeof Highlight === 'undefined') return;
               const buckets = { amber: [], teal: [], coral: [], note: [] };
@@ -324,13 +384,14 @@ struct MarkdownPreviewView: NSViewRepresentable {
         })();
         """#
 
-        var lastFingerprint: String?
+        var renderInput: RenderInput?
+        var loadID: UUID?
+        var activeNavigation: WKNavigation?
         var allowedRoot: URL?
         var selectionScope: TextSelectionScope?
         var defaultSelectionSide: ReaderTextSide = .original
         var onSelection: ((ReaderTextSelection) -> Void)?
         var annotations: [PaperAnnotation] = []
-        var annotationSignature: String?
         var navigationRequest: AnnotationNavigationRequest?
         var lastNavigationID: UUID?
         var savedPosition: ReadingPosition?
@@ -348,8 +409,9 @@ struct MarkdownPreviewView: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            guard !isLoading, loadID != nil else { return }
             if let body = message.body as? [String: Any],
-               let position = Self.decodePosition(body["position"]), !isLoading {
+               let position = Self.decodePosition(body["position"]) {
                 savedPosition = position
                 onPositionChange?(position)
                 return
@@ -382,16 +444,17 @@ struct MarkdownPreviewView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+            guard let loadID, activeNavigation === navigation else { return }
+            activeNavigation = nil
             isLoading = false
             applyAnnotations(in: webView)
-            let fingerprint = lastFingerprint
             if let position = savedPosition, let data = try? JSONEncoder().encode(position),
                let object = try? JSONSerialization.jsonObject(with: data) {
                 webView.callAsyncJavaScript(
                     "await window.MathJax?.startup?.promise; window.paperBridge?.restore(position);",
                     arguments: ["position": object], in: nil, in: .page
                 ) { [weak self, weak webView] _ in
-                    guard let self, let webView, self.lastFingerprint == fingerprint else { return }
+                    guard let self, let webView, self.loadID == loadID else { return }
                     self.navigateIfNeeded(in: webView)
                 }
             } else {
@@ -400,7 +463,7 @@ struct MarkdownPreviewView: NSViewRepresentable {
         }
 
         func navigateIfNeeded(in webView: WKWebView) {
-            guard !isLoading, let request = navigationRequest, request.id != lastNavigationID,
+            guard !isLoading, let loadID, let request = navigationRequest, request.id != lastNavigationID,
                   request.annotation.resolvedScope == selectionScope,
                   request.annotation.locator?.hasPrefix("web:") == true else { return }
             lastNavigationID = request.id
@@ -409,7 +472,7 @@ struct MarkdownPreviewView: NSViewRepresentable {
                 "await window.MathJax?.startup?.promise; return window.paperBridge?.navigate(entry) ?? false;",
                 arguments: ["entry": object], in: nil, in: .page
             ) { [weak self] result in
-                guard let self, self.lastNavigationID == request.id else { return }
+                guard let self, self.loadID == loadID, self.navigationRequest?.id == request.id else { return }
                 if case .success(let value) = result, value as? Bool == true { return }
                 self.onNavigationFailure?()
             }
@@ -428,8 +491,13 @@ struct MarkdownPreviewView: NSViewRepresentable {
                     !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             webView.callAsyncJavaScript(
-                "await window.MathJax?.startup?.promise; window.paperBridge?.applyAnnotations(entries);",
-                arguments: ["entries": visibleAnnotations.map(annotationObject)], in: nil, in: .page
+                """
+                window.paperBridge?.setDefaultSide(side);
+                await window.MathJax?.startup?.promise;
+                window.paperBridge?.applyAnnotations(entries);
+                """,
+                arguments: ["entries": visibleAnnotations.map(annotationObject), "side": defaultSelectionSide.rawValue],
+                in: nil, in: .page
             ) { _ in }
         }
 

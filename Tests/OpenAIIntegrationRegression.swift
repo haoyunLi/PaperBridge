@@ -194,15 +194,83 @@ extension ReadingReliabilityRegression {
         rich.settings.aiProvider = .openAI
         rich.settings.openAITranslationModel = "markdown-fixture"
         rich.isOpenAIOptInConfirmed = true
+        rich.translatePaper()
+        try await waitUntilIdle(rich)
+        let originalReader = rich.paragraphResults
+        require(rich.translatedCount == structured.paragraphs.count, "Missing Reader test precondition")
+        rich.connectedTranslation = ConnectedTranslationResult(
+            sourceLanguage: .english, targetLanguage: .simplifiedChinese,
+            text: "Legacy Reader output", batchCount: 3, failedBatchCount: 0, isStructuredMarkdown: true
+        )
+        rich.workspaceMode = .fullTranslation
+        require(rich.canPerformPrimaryWorkspaceAction, "A legacy full translation blocked explicit regeneration")
         let richStart = MockOpenAIIntegrationProtocol.requests().count
         rich.generateConnectedTranslation()
         try await waitUntilIdle(rich)
         require(rich.connectedTranslation?.failedBatchCount == 0, "Structure-preserving online translation failed")
+        require(!rich.canPerformPrimaryWorkspaceAction, "Completed contextual translation allowed duplicate billing")
         let full = rich.connectedTranslation?.text ?? ""
         require(full.contains("images/synthetic.png") && full.contains("$x^2$") && full.contains("y=x+1") && full.contains("| A | 12 |"),
                 "Online translation changed image, formula, or table structure")
         let richRequests = MockOpenAIIntegrationProtocol.requests().dropFirst(richStart)
         require(richRequests.allSatisfy { !(($0["input"] as? String ?? "").contains("images/synthetic.png")) }, "Local image path leaked instead of protected tokens")
+        require(richRequests.count == 1 && rich.connectedTranslation?.batchCount == 1,
+                "Full translation reused independent Reader translations or sent each paragraph separately")
+        let connectedInput = richRequests.first?["input"] as? String ?? ""
+        require(connectedInput.contains("Results") && connectedInput.contains("A caption.") &&
+                !connectedInput.contains("y=x+1") && !connectedInput.contains("| A | 12 |"),
+                "Connected translation lost paragraph context or sent protected resources")
+        require(rich.paragraphResults == originalReader, "Full translation mutated the Reader")
+        rich.generateConnectedTranslation()
+        try await waitUntilIdle(rich)
+        require(MockOpenAIIntegrationProtocol.requests().count == richStart + 1,
+                "A completed full translation was requested twice")
+
+        // A dropped formula token must leave this passage in the original language.
+        // A fresh view model should be able to resume using only the persisted result.
+        let retryMarkdown = String(repeating: "A sample sentence. ", count: 230) + "\n\n" +
+            String(repeating: "A second sentence. ", count: 100) + "Keep $x^2$."
+        let retrySource = AcademicMarkdownProcessor.assignParagraphs(in: AcademicMarkdownProcessor.parse(retryMarkdown))
+        let retryPaper = PaperDocument(name: "Retry Fixture", checksum: "retry-api-fixture", cleanedText: retryMarkdown,
+            paragraphs: retrySource.paragraphs, excludedReferenceParagraphs: [], referenceSectionTitle: nil,
+            sourceMarkdown: retryMarkdown, markdownSegments: retrySource.segments, extractionEngine: .minerU)
+        rich.applyLoadedPaper(retryPaper)
+        rich.settings.openAITranslationModel = "missing-token-fixture"
+        rich.generateConnectedTranslation()
+        try await waitUntilIdle(rich)
+        require(rich.connectedTranslation?.failedBatchCount == 1 &&
+                rich.connectedTranslation?.text.contains("Keep $x^2$.") == true &&
+                rich.connectedTranslation?.completedBatchResponses?.count == 1,
+                "Failed batch lost its original text or discarded other completed passages")
+        let retry = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root.appendingPathComponent("retry-markdown")),
+                                         ollamaClient: client, openAIClient: cloudClient, apiKeyStore: keys)
+        retry.applyLoadedPaper(retryPaper)
+        retry.settings = rich.settings
+        retry.isOpenAIOptInConfirmed = true
+        let data = try JSONEncoder().encode(rich.connectedTranslation)
+        retry.connectedTranslation = try JSONDecoder().decode(ConnectedTranslationResult.self, from: data)
+        let retryStart = MockOpenAIIntegrationProtocol.requests().count
+        retry.generateConnectedTranslation()
+        try await waitUntilIdle(retry)
+        require(MockOpenAIIntegrationProtocol.requests().count == retryStart + 1 &&
+                retry.paragraphResults.allSatisfy { $0.status == .pending },
+                "Retry requested a completed batch or modified the Reader")
+        let longText = String(repeating: "A complete sentence. ", count: 215)
+        let failedText = "First sentence. " + String(repeating: "A delayed sentence. ", count: 70)
+        let plain = PaperDocument(name: "Plain retry", checksum: "plain-retry", cleanedText: longText + failedText,
+                                  paragraphs: [longText, failedText], excludedReferenceParagraphs: [], referenceSectionTitle: nil)
+        retry.applyLoadedPaper(plain)
+        retry.settings.openAITranslationModel = "partial-fixture"
+        retry.generateConnectedTranslation()
+        try await waitUntilIdle(retry)
+        require(retry.connectedTranslation?.failedBatchCount == 1 &&
+                retry.connectedTranslation?.text.contains("A delayed sentence.") == true,
+                "Failed text passage did not preserve original content")
+        let plainStart = MockOpenAIIntegrationProtocol.requests().count
+        retry.generateConnectedTranslation()
+        try await waitUntilIdle(retry)
+        require(MockOpenAIIntegrationProtocol.requests().count == plainStart + 1,
+                "Retrying a plain-text paper sent an already translated passage")
         vm.removeOpenAIAPIKey()
         require(keys.key == nil && !vm.hasOpenAIAPIKey && !vm.isOpenAIOptInConfirmed, "Remove key did not revoke access")
         print("OpenAI integration regressions passed (consent, provider routing, cache isolation, prompts, cancellation, quota, persistence).")

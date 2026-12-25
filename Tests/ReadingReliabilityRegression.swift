@@ -96,10 +96,12 @@ struct ReadingReliabilityRegression {
         config.protocolClasses = [MockOllamaProtocol.self]
         let client = OllamaClient(session: URLSession(configuration: config))
         try await verifyOpenAIIntegration(root: root, client: client)
+        try await verify105ParagraphResume(root: root, client: client)
         try await verifyPendingImport(root: root, client: client)
         try await verifyNoteAutosaveAndNavigation(root: root, client: client)
         try verifyReadingGuide()
         try await verifyReadingImprovements(root: root, client: client)
+        try await verifyPastedReading(root: root, client: client)
         let sampleStore = WorkspaceStore(rootURL: root.appendingPathComponent("first-use"))
         let firstUse = PaperReaderViewModel(workspaceStore: sampleStore, ollamaClient: client)
         let requestCount = MockOllamaProtocol.requestCount()
@@ -151,6 +153,8 @@ struct ReadingReliabilityRegression {
         let requestsBeforeCancel = MockOllamaProtocol.requestCount()
         MockOllamaProtocol.setDelay(0.3)
         cancelled.retryTranslation(for: 3)
+        require(cancelled.statusMessage == "Retrying paragraph 3..." && cancelled.translatingParagraphID == 3,
+                "Failed paragraph lost its retry state")
         for _ in 0..<500 {
             if MockOllamaProtocol.requestCount() > requestsBeforeCancel { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -158,9 +162,14 @@ struct ReadingReliabilityRegression {
         require(MockOllamaProtocol.requestCount() > requestsBeforeCancel, "Delayed request never started")
         cancelled.cancelCurrentTask()
         MockOllamaProtocol.setDelay(0)
+        require(cancelled.translatingParagraphID == nil, "Cancelled paragraph retained a progress indicator")
         cancelled.retryTranslation(for: 2)
+        require(cancelled.statusMessage == "Translating paragraph 2..." && cancelled.translatingParagraphID == 2 &&
+                cancelled.isProgressIndeterminate, "First translation was presented as a retry or showed false progress")
         try await waitUntilIdle(cancelled)
         try await Task.sleep(for: .milliseconds(350))
+        require(cancelled.translatingParagraphID == nil && !cancelled.isProgressIndeterminate,
+                "Finished paragraph retained a progress indicator")
         require(cancelled.paragraphResults[1].status == .ok, "Cancelled task interrupted its replacement")
         require(cancelled.paragraphResults[2] == results[2], "Cancelled request overwrote the original failed paragraph")
         require(cancelled.statusMessage == "Paragraph 2 translated successfully.", "Stale task overwrote the replacement status")
@@ -255,6 +264,61 @@ struct ReadingReliabilityRegression {
     }
 
     @MainActor
+    static func verify105ParagraphResume(root: URL, client: OllamaClient) async throws {
+        let store = WorkspaceStore(rootURL: root.appendingPathComponent("resume-105"))
+        let lines = (1...105).map { "Observation number \($0) from the practice data." }
+        let paper = PaperDocument(name: "Long paper", checksum: "resume-105", cleanedText: lines.joined(separator: "\n\n"),
+                                  paragraphs: lines, excludedReferenceParagraphs: [], referenceSectionTitle: nil)
+        let model = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        require(model.applyLoadedPaper(paper), "Cannot open the long paper")
+        for i in 0..<30 {
+            model.paragraphResults[i].translation = "Saved translation \(i + 1)"
+            model.paragraphResults[i].status = .ok
+        }
+        model.paragraphResults[30].status = .failed
+        model.persistWorkspace()
+        store.flush()
+        let reopened = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        require(reopened.translatedCount == 30, "Saved partial results did not reopen")
+        let before = MockOllamaProtocol.requestCount()
+        reopened.translatePaper()
+        try await waitUntilIdle(reopened)
+        require(reopened.translatedCount == 105, "Long-paper resume left a gap")
+        require(MockOllamaProtocol.requestCount() - before == 75, "Expected 75 requests for 105 paragraphs with 30 saved")
+        require(reopened.paragraphResults.prefix(30) == model.paragraphResults.prefix(30), "Resume changed a saved paragraph")
+        reopened.flushPendingSaves()
+        let complete = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        complete.translatePaper()
+        try await waitUntilIdle(complete)
+        require(complete.translatedCount == 105 && MockOllamaProtocol.requestCount() - before == 75, "Reopen repeated work")
+        complete.retryTranslation(for: 1)
+        try await waitUntilIdle(complete)
+        require(MockOllamaProtocol.requestCount() - before == 75 && complete.paragraphResults[0].translation == "Saved translation 1",
+                "A single paragraph request repeated a successful translation")
+        print("Resume passed: 30 saved + 75 requests = 105 results, zero new requests after reopening.")
+
+        let blocked = root.appendingPathComponent("resume-105/AIVariants")
+        try Data("Simulated write failure".utf8).write(to: blocked)
+        let original = complete.settings
+        complete.settings.aiProvider = .openAI
+        require(complete.settings == original && complete.errorMessage?.contains("unchanged") == true,
+                "A failed archive changed the active model or hid its error")
+        complete.flushPendingSaves()
+        let afterFailure = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        require(afterFailure.settings == original && afterFailure.paragraphResults == reopened.paragraphResults,
+                "A failed model change erased saved translations after restart")
+        try FileManager.default.removeItem(at: blocked)
+        afterFailure.settings.aiProvider = .openAI
+        require(afterFailure.settings.aiProvider == .openAI && afterFailure.translatedCount == 0, "Cannot retry model switch")
+        afterFailure.flushPendingSaves()
+        let afterRetry = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        afterRetry.settings = original
+        require(afterRetry.paragraphResults == reopened.paragraphResults, "Failed to restore translations after retry")
+        afterRetry.flushPendingSaves()
+        print("Model archive passed: failed switch, restart, retry, provider isolation and restoration.")
+    }
+
+    @MainActor
     static func writeImportFixture(at root: URL) throws {
         let store = WorkspaceStore(rootURL: root)
         guard store.loadLastWorkspace() == nil else { fatalError("Import fixture needs a fresh workspace") }
@@ -333,6 +397,12 @@ struct ReadingReliabilityRegression {
         let original = model.loadedPaper!
         model.bookmarkedParagraphIDs = [2]
         model.readingPositions["reader"] = ReadingPosition(paragraphID: 2)
+        model.workspaceMode = .reader
+        let phrase = ReaderTextSelection(paragraphID: 2, side: .original, text: "fictional",
+            context: original.paragraphs[1], rangeLocation: 10, rangeLength: 9)
+        model.captureTextSelection(phrase)
+        model.saveSelectionNote("Original note")
+        require(model.canLookupSelection && model.canUndoAnnotationChange, "Missing selection before import")
         let incoming = directory.appendingPathComponent("Incoming Paper.pdf")
         try Data("fixture-pdf-for-fake-parser".utf8).write(to: incoming)
         model.loadPDF(from: incoming)
@@ -340,6 +410,15 @@ struct ReadingReliabilityRegression {
                 "New document identity must be visible synchronously, before extraction starts")
         require(model.loadedPaper?.checksum == original.checksum && model.bookmarkedParagraphIDs == [2],
                 "Import discarded the previous paper before a replacement was ready")
+        require(model.paperDisplayTitle == incoming.lastPathComponent && !model.canLookupSelection
+                && !model.canUndoAnnotationChange, "Import exposed commands or title from the old paper")
+        model.translateTextSelection()
+        model.explainTextSelection()
+        model.undoAnnotationChange()
+        model.applyHighlight(.amber)
+        require(!model.isSelectionLookupBusy && model.selectionRunID == nil &&
+                model.activeSelectionAnnotation?.note == "Original note" &&
+                model.activeSelectionAnnotation?.highlightColor == nil, "Import acted on an old selection")
         let importID = model.pendingImport!.id
         model.loadPDF(from: directory.appendingPathComponent("Ignored while busy.pdf"))
         require(model.pendingImport?.id == importID, "A second drop replaced an active import's identity")
@@ -353,6 +432,8 @@ struct ReadingReliabilityRegression {
         require(model.loadedPaper?.checksum == original.checksum && model.readingPositions["reader"]?.paragraphID == 2,
                 "Cancel lost the previous document or reading position")
 
+        require(model.canLookupSelection && model.activeTextSelection == phrase &&
+                model.paperDisplayTitle == original.suggestedLibraryTitle, "Cancel did not restore selection commands and title")
         let missing = directory.appendingPathComponent("Missing.pdf")
         model.loadPDF(from: missing)
         try await waitUntilIdle(model)
@@ -373,10 +454,13 @@ struct ReadingReliabilityRegression {
         store.flush()
         require(store.loadWorkspace(checksum: original.checksum)?.bookmarkedParagraphIDs == [2],
                 "Import did not preserve the previous paper in the library")
+        let reopenedID = model.loadedPaper?.libraryStorageID
         model.loadPDF(from: replacement)
         try await waitUntilIdle(model)
-        require(model.pendingImport == nil && model.statusMessage.contains("Loaded Ready.pdf"),
-                "Cached import left the loading screen visible")
+        require(model.pendingImport == nil && !model.isBusy && model.errorMessage == nil
+                && model.loadedPaper?.libraryStorageID == reopenedID && model.loadedPaper?.name == "Ready.pdf"
+                && !model.statusMessage.contains("Reading the selected PDF"),
+                "Cached import did not return to the same paper in the ready state")
 
         let empty = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: directory.appendingPathComponent("empty")),
                                          ollamaClient: client, minerUService: service)
@@ -532,6 +616,11 @@ struct ReadingReliabilityRegression {
         for _ in 0..<100 where failed.isWorkspaceSaving { try await Task.sleep(for: .milliseconds(10)) }
         require(failed.workspaceSaveError != nil && failed.noteText(for: first) == "Keep this if saving fails",
                 "Save failure erased the note or falsely reported success")
+        let replacement = PaperDocument(name: "Another", checksum: "another", cleanedText: "Another paper.",
+            paragraphs: ["Another paper."], excludedReferenceParagraphs: [], referenceSectionTitle: nil)
+        require(!failed.applyLoadedPaper(replacement), "A failed final save allowed a destructive switch")
+        require(failed.loadedPaper?.checksum == paper.checksum && failed.noteText(for: first) == "Keep this if saving fails",
+                "Switching after a failed save erased the original paper or note")
         try FileManager.default.removeItem(at: blockedRoot)
         failed.flushPendingSaves()
         for _ in 0..<100 where failed.isWorkspaceSaving { try await Task.sleep(for: .milliseconds(10)) }
@@ -540,15 +629,143 @@ struct ReadingReliabilityRegression {
         print("Note autosave, save recovery, compact headings, and reading navigation regressions passed.")
     }
 
+    @MainActor
+    static func verifyPastedReading(root: URL, client: OllamaClient) async throws {
+        let store = WorkspaceStore(rootURL: root.appendingPathComponent("paste"))
+        let model = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        model.showPasteSheet()
+        model.manualInputText = " \n "
+        model.loadTextInput()
+        require(!model.isBusy && model.isPastePresented, "Blank input started a task")
+        let body = "Study of two reading conditions. Readers first revisited the original passage and then compared notes."
+        model.manualInputText = body
+        model.loadTextInput()
+        model.manualInputText = "A newer draft"
+        try await waitUntilIdle(model)
+        require(model.manualInputText == "A newer draft" && !model.isPastePresented, "A completed import replaced a newer draft")
+        require(model.loadedPaper?.name == "Pasted Text" && model.paperDisplayTitle.hasPrefix("Study of two"),
+                "Local pasted-text label leaked into prompt title or was missing")
+        let sourceID = model.loadedPaper!.libraryStorageID
+        model.showLibrary()
+        let entry = model.libraryEntries.first { $0.id == sourceID }!
+        require(!model.updateLibraryMetadata(entry, title: "", tags: "biology"), "Empty title silently accepted")
+        require(!model.updateLibraryMetadata(entry, title: "Ok", tags: String(repeating: "t", count: 41)), "Long tag silently truncated")
+        require(model.updateLibraryMetadata(entry, title: "Reading notes", tags: "双语，reading, reading"),
+                "Valid library metadata was rejected")
+        require(model.paperDisplayTitle == "Reading notes" && model.libraryEntries[0].matches("双语 NOTES".split(separator: " ")),
+                "Label and tag lookup failed")
+        model.isLibraryPresented = false
+        model.manualInputText = body
+        model.loadTextInput()
+        try await waitUntilIdle(model)
+        require(model.manualInputText.isEmpty && model.paperDisplayTitle == "Reading notes" && store.loadLibrary().count == 1,
+                "Reopening the same text duplicated a paper or lost the library label")
+        let selection = ReaderTextSelection(paragraphID: 1, side: .original, text: "Study", context: body, rangeLocation: 0, rangeLength: 5)
+        model.captureTextSelection(selection)
+        model.editSelectionNote()
+        require(model.noteFocusRequest != nil && model.isInspectorPresented && !model.isQuickLookupPresented, "Note shortcut failed")
+        model.clearTextSelection()
+        require(model.noteFocusRequest == nil, "Focus request outlived the selected passage")
+        model.displayMode = .bilingual
+        let original = model.previewMarkdown
+        model.paragraphResults[0].translation = "Test translation"
+        model.paragraphResults[0].status = .ok
+        require(!original.contains("Test translation") && model.previewMarkdown.contains("Test translation"),
+                "A cached preview hid the new translation")
+        model.displayMode = .sourceOnly
+        require(!model.previewMarkdown.contains("Test translation"), "Changing preview mode showed a stale translation")
+        model.workspaceMode = .summary
+        model.resumeReading()
+        model.goBackInReading()
+        require(model.workspaceMode == .summary, "Back from resume did not return to the reading map")
+        let headings = ["Abstract", body, "2 Methods", body]
+        let second = PaperDocument(name: "Another", checksum: "new-outline", cleanedText: headings.joined(separator: "\n\n"),
+            paragraphs: headings, excludedReferenceParagraphs: [], referenceSectionTitle: nil)
+        model.applyLoadedPaper(second)
+        model.workspaceMode = .reader
+        model.captureTextSelection(ReaderTextSelection(paragraphID: 2, side: .original, text: "Study",
+            context: body, rangeLocation: 0, rangeLength: 5))
+        model.updateSelectionNote("Keep before jump", for: model.activeTextSelection!, paperChecksum: second.checksum)
+        model.navigateToParagraph(3)
+        model.editSelectionNote()
+        require(model.activeTextSelection == nil && model.noteFocusRequest == nil &&
+                model.annotations.first?.note == "Keep before jump", "Jump lost a draft or kept an unrelated selection")
+        require(model.documentSections.map(\.paragraphID) == [1, 3] && model.previewMarkdown.contains("2 Methods"),
+                "Another paper inherited the first outline or preview")
+        model.beginEditingParagraph(3)
+        model.paragraphEditorText = "2 Results"
+        model.saveParagraphEdit()
+        require(model.documentSections.last?.title == "2 Results" && model.previewMarkdown.contains("2 Results"),
+                "Editing a heading did not invalidate the outline or preview")
+        model.flushPendingSaves()
+        let restarted = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        require(restarted.documentSections == model.documentSections, "Restart did not rebuild the revised outline")
+        let local = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        local.settings.aiProvider = .openAI
+        local.showLibrary()
+        local.openLibraryPaper(entry)
+        require(local.loadedPaper?.libraryStorageID == entry.id && local.translatedCount == 0 &&
+                !local.isOpenAIOptInConfirmed, "Reopening under another provider reused a translation or consent")
+        local.flushPendingSaves()
+        let offline = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)
+        offline.settings.aiProvider = .ollama
+        require(offline.paragraphResults.first?.translation == "Test translation",
+                "Opening from another paper under a different provider destroyed the only disk copy")
+        offline.flushPendingSaves()
+        let mismatch = WorkspaceStore(rootURL: root.appendingPathComponent("startup-mismatch"))
+        try mismatch.saveBeforeSwitch(store.loadLastWorkspace()!)
+        var otherSettings = offline.settings
+        otherSettings.aiProvider = .openAI
+        mismatch.saveSettings(otherSettings)
+        let reopened = PaperReaderViewModel(workspaceStore: mismatch, ollamaClient: client)
+        require(reopened.translatedCount == 0 && !reopened.isOpenAIOptInConfirmed,
+                "Startup incorrectly displayed a result from another provider")
+        reopened.flushPendingSaves()
+        let recovered = PaperReaderViewModel(workspaceStore: mismatch, ollamaClient: client)
+        recovered.settings.aiProvider = .ollama
+        require(recovered.paragraphResults.first?.translation == "Test translation",
+                "A global settings change at startup overwrote the only provider output")
+        let sections = ["Bilingual note recall in a practice session", "Introduction",
+                        "The reader reviews a fictional example and verifies each note against the source.",
+                        "Methods", "We open the saved practice paper and return to the second paragraph without a model."]
+        let practice = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root.appendingPathComponent("section-paste")),
+                                            ollamaClient: client)
+        for newline in ["\n\n", "\r\n\r\n"] {
+            practice.manualInputText = sections.joined(separator: newline)
+            practice.loadTextInput()
+            try await waitUntilIdle(practice)
+            require(practice.documentSections.map(\.title) == ["Introduction", "Methods"] &&
+                    practice.readingGuide.map(\.id) == ["question", "method"] &&
+                    practice.readingGuide.last?.excerpt == "Methods\n" + sections.last!,
+                    "Pasted section labels did not reach the outline and map with original punctuation")
+        }
+        practice.flushPendingSaves()
+        print("Pasted sections and drafts, library metadata, provider reopening, note focus, preview and outline passed.")
+    }
+
     static func verifyReadingGuide() throws {
         func paper(_ paragraphs: [String]) -> PaperDocument {
             PaperDocument(name: "Guide fixture", checksum: "guide", cleanedText: paragraphs.joined(separator: "\n\n"),
                 paragraphs: paragraphs, excludedReferenceParagraphs: [], referenceSectionTitle: nil)
         }
+        let legacy = paper(["Opening title", "Introduction.\nThe reader reviews a fictional example and verifies each note against the source.",
+                            "Methods.\nWe open the saved practice paper and return to the second paragraph without a model."])
+        let outline = PaperReadingAnalysis.headings(in: legacy)
+        let legacyGuide = ReadingGuideBuilder.build(for: legacy)
+        require(outline[2] == "Introduction" && outline[3] == "Methods" &&
+                legacyGuide.map(\.paragraphID) == [2, 3] && legacyGuide.last?.excerpt == legacy.paragraphs[2],
+                "Legacy pasted text lost its heading, source excerpt or paragraph identity")
         let source = paper(ReadingGuideBuilder.sampleParagraphs)
         let guide = ReadingGuideBuilder.build(for: source)
         require(guide.count == 5, "Expected research question, approach, evidence, limits, and conclusion")
         require(guide.allSatisfy { source.paragraphs[$0.paragraphID - 1] == $0.excerpt }, "Reading map invented or modified a source quote")
+        let chinese = paper(["引言", "在双语阅读中，首先找到原文，再将段落与笔记一起保存。",
+                             "2 研究方法", "准备两份练习文档，反复切换页面并核对每段笔记的位置。",
+                             "实验结果", "结果显示，重开文档后仍能在原句上找到对应的笔记。"])
+        require(ReadingGuideBuilder.build(for: chinese).map(\.paragraphID) == [2, 4, 6] &&
+                TextProcessing.standaloneSectionTitle(in: "引言") == "引言" &&
+                TextProcessing.detectedSectionTitle(in: chinese.paragraphs[5]) == nil,
+                "Chinese headings or source passages disappeared from the map")
         let missingMethod = ReadingGuideBuilder.build(for: paper(["1 Methods", "2 Results", "These results describe a distinct section and must never be treated as a methods passage."]))
         require(!missingMethod.contains { $0.id == "method" }, "Empty methods section borrowed content from Results")
         let unstructured = ReadingGuideBuilder.build(for: paper(["This plain abstract has no trustworthy section headings. It should be offered as an opening passage, not invented as a method."]))
@@ -570,6 +787,14 @@ struct ReadingReliabilityRegression {
         require(priority == [1, 2, 8, 9], "Quick reading scope includes methods or misses conclusion")
         let issues = PaperReadingAnalysis.qualityIssues(in: paper)
         require(issues.map(\.paragraphID) == [6, 7], "Quality checks missed dangling words/numbers or flagged complete prose/headings")
+        let punctuation = ["3.14.", "A complete sentence.", "中文正文。", "Next we examine examples such as",
+                           "  \nMethods\nA multiline paragraph with a separate section header."]
+        let mixed = PaperDocument(name: "Punctuation", checksum: "punctuation",
+            cleanedText: punctuation.joined(separator: "\n\n"), paragraphs: punctuation,
+            excludedReferenceParagraphs: [], referenceSectionTitle: nil)
+        require(PaperReadingAnalysis.qualityIssues(in: mixed).map(\.paragraphID) == [1, 4] &&
+                PaperReadingAnalysis.headings(in: mixed)[5] == "Methods",
+                "Sentence fast path lost a numeric fragment or a multiline heading")
         let json = """
         {"claims":[{"text":"A cited method.","sources":[{"paragraphID":4,"quote":"This method paragraph explains the test design"}]},
         {"text":"An invented source.","sources":[{"paragraphID":999,"quote":"Invented evidence should never receive a source link."}]},
@@ -720,6 +945,31 @@ struct ReadingReliabilityRegression {
 
     @MainActor
     static func verifyParagraphMutationSafety(root: URL, client: OllamaClient) throws {
+        let crossStore = WorkspaceStore(rootURL: root.appendingPathComponent("undo-model"))
+        let crossed = PaperReaderViewModel(workspaceStore: crossStore, ollamaClient: client)
+        crossed.loadSamplePaper()
+        let initial = crossed.settings
+        crossed.paragraphResults[1].translation = "First model"
+        crossed.paragraphResults[1].status = .ok
+        crossed.summaries = SummaryResult(sourceLanguage: .english, targetLanguage: .simplifiedChinese,
+                                          sourceSummary: "Model A", targetSummary: "A")
+        crossed.connectedTranslation = ConnectedTranslationResult(sourceLanguage: .english, targetLanguage: .simplifiedChinese,
+                                                                   text: "Full A", batchCount: 1, failedBatchCount: 0)
+        crossed.mergeParagraphWithNext(2)
+        require(crossed.canUndoParagraphEdit, "Fixture must be editable")
+        crossed.settings.aiProvider = .openAI
+        crossed.undoParagraphEdit()
+        require(crossed.settings.aiProvider == .openAI && crossed.translatedCount == 0 &&
+                crossed.summaries == nil && crossed.connectedTranslation == nil, "Undo mixed outputs across providers")
+        crossed.flushPendingSaves()
+        let afterUndo = PaperReaderViewModel(workspaceStore: crossStore, ollamaClient: client)
+        require(afterUndo.translatedCount == 0 && afterUndo.summaries == nil, "Undo persisted another model’s results")
+        afterUndo.settings = initial
+        require(afterUndo.paragraphResults[1].translation == "First model" && afterUndo.summaries?.sourceSummary == "Model A" &&
+                afterUndo.connectedTranslation?.text == "Full A", "Undo lost the original provider's results")
+        afterUndo.flushPendingSaves()
+        print("Undo passed: restored source and isolated translations, summaries and full text across providers and restart.")
+
         let directory = root.appendingPathComponent("mutation-safety")
         let store = WorkspaceStore(rootURL: directory)
         let model = PaperReaderViewModel(workspaceStore: store, ollamaClient: client)

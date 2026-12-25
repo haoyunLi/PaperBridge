@@ -74,7 +74,7 @@ enum PaperBridgeTheme {
     static let sidebarAccent = Color(red: 0.420, green: 0.650, blue: 1.000)
     static let paperWhite = Color(red: 1.000, green: 0.992, blue: 0.973)
     static let warning = Color(red: 0.941, green: 0.627, blue: 0.149)
-    static let success = Color(red: 0.118, green: 0.553, blue: 0.424)
+    static let success = adaptive(light: (0.065, 0.425, 0.325), dark: (0.355, 0.835, 0.660))
     static let accentNSColor = NSColor(
         srgbRed: 0.039,
         green: 0.349,
@@ -332,12 +332,7 @@ struct OllamaStatusBadge: View {
                 .font(.caption.weight(.semibold))
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            color.opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
+        .padding(.vertical, 4)
     }
 }
 

@@ -15,29 +15,14 @@ struct LocalAIModelCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: model.role == .translation ? "character.book.closed.fill" : "sparkles")
-                    .font(.title3)
-                    .foregroundStyle(model.role == .translation ? PaperBridgeTheme.accent : PaperBridgeTheme.translation)
-                    .frame(width: 34, height: 34)
-                    .background(
-                        (model.role == .translation ? PaperBridgeTheme.accentSoft : PaperBridgeTheme.translationSoft),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
                         Text(model.title)
                             .font(.headline)
 
                         Text(model.badge)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(model.role == .translation ? PaperBridgeTheme.accentDark : PaperBridgeTheme.translationInk)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(
-                                model.role == .translation ? PaperBridgeTheme.accentSoft : PaperBridgeTheme.translationSoft,
-                                in: Capsule()
-                            )
+                            .font(.callout)
+                            .foregroundStyle(PaperBridgeTheme.originalLabel)
 
                         if isSelected {
                             Label("In use", systemImage: "checkmark.circle.fill")
@@ -58,13 +43,14 @@ struct LocalAIModelCard: View {
                 Spacer(minLength: 8)
 
                 if isDownloading {
-                    Button("Cancel", role: .cancel, action: onCancel)
-                } else {
+                    Button("Cancel download", action: onCancel)
+                } else if !isSelected {
                     Button(action: onAction) {
                         Label(actionTitle, systemImage: actionIcon)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(isDisabled || isSelected)
+                    .disabled(isDisabled)
+                    .accessibilityLabel("\(actionTitle) \(model.title)")
                 }
             }
 
@@ -103,7 +89,7 @@ struct LocalAIModelCard: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(14)
+        .padding(16)
         .background(
             PaperBridgeTheme.surface,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)

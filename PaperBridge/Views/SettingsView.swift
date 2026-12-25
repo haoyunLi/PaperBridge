@@ -38,6 +38,7 @@ struct SettingsView: View {
     @ObservedObject var updateController: AppUpdateController
     let onShowGettingStarted: () -> Void
     @State private var isClearConfirmationPresented = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedSection: SettingsSection = .setup
 
     var body: some View {
@@ -65,7 +66,7 @@ struct SettingsView: View {
             .id(selectedSection)
             .disabled(viewModel.isBusy && selectedSection != .models)
             .transition(.opacity)
-            .animation(.easeOut(duration: 0.16), value: selectedSection)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedSection)
             .padding(18)
         }
         .frame(width: 820, height: 720)

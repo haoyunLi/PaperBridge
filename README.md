@@ -54,7 +54,26 @@ It can also:
 
 On first launch, Windows may show **Open File – Security Warning** or **Windows protected your PC**. Check the GitHub download and its SHA-256. If you trust the file and your device permits it, choose **Run** in the first dialog or **More info → Run anyway** in SmartScreen. See the [release notes and SHA-256 checksums](https://github.com/haoyunLi/PaperBridge/releases/tag/windows-v0.2.156) and [Windows setup and feature guide](https://github.com/haoyunLi/PaperBridge/blob/windows/desktop-app/windows/README.md). If you chose Run and no window appeared, see the [Windows startup troubleshooting guide](https://github.com/haoyunLi/PaperBridge/blob/windows/desktop-app/windows/SIGNING.md#允许运行后没有看到窗口).
 
-## New in 1.10.0
+## What's new in PaperBridge 1.11.0 for Mac
+
+<p align="center">
+  <img src="docs/images/reader-1.11.png" width="1000" alt="English and Chinese reading view with a Table 1 link below the paragraph, a saved bookmark and a section outline">
+</p>
+
+*The macOS reader with a fictional paper and sample translations. [Try the browser demo](https://paperbridges.net/#reading-update) or [open the reading guide](docs/reading-experience.md).*
+
+- **Start reading without a model.** Open a PDF, press Shift–Command–V to paste text, or explore the practice paper. The reading map links to source paragraphs.
+- **Find your place.** Search both languages, open a result in context, then press Command–[ to return. In structured papers, the reader links numbered figures, tables and equations when the source identifies a single target.
+- **Keep notes close.** Select a phrase and press Shift–Command–N. Copy a selection, change the explanation language or remove its highlight without losing your note.
+- **Translate in context.** Full Translation works across passages and leaves the Reader translations intact. Regenerating older results requires a deliberate action. Exported Markdown keeps the two translations separate.
+- **Resume across sessions.** The library remembers revisions, notes, reading positions and results by model. If PaperBridge cannot save the previous model's results, the switch stops.
+
+[Release notes](docs/release-1.11.0.md) · [Download for Mac](https://github.com/haoyunLi/PaperBridge/releases/latest/download/PaperBridge.dmg) · [Mac SHA-256](https://github.com/haoyunLi/PaperBridge/releases/latest/download/PaperBridge.dmg.sha256)
+
+<details>
+<summary>Earlier Mac releases and workflows</summary>
+
+## OpenAI support in 1.10.0
 
 - **Choose local or online AI:** keep Ollama, or use your own OpenAI API key with separate translation, summary, explanation, and selected-text models. Model discovery is explicit; no model is chosen automatically.
 - **Keep control of online requests:** review the data boundary, allow the current session, and revoke permission at any time. The key lives in macOS Keychain, not workspace JSON or exports. OpenAI API usage is billed separately from ChatGPT.
@@ -121,6 +140,8 @@ Reopening or dropping the same original PDF restores its saved revision, rather 
 
 Each changed local JSON save retains one readable `.backup` beside it and automatically falls back to that copy if the primary file is unreadable. This protects against a damaged save, not disk loss, deleted assets, or every older version. Export Markdown bundles and use your own backup for important papers.
 
+</details>
+
 ## Your First Paper
 
 ### Install the ready-made Mac app
@@ -177,6 +198,8 @@ PaperBridge uses your default macOS Keychain, normally the login Keychain; norma
 - Missing keys, missing models, errors, or denied consent do not trigger an automatic provider fallback. Choose **Ollama (Local)** yourself to return to local inference. Removing local workspace data does not recall text already sent to OpenAI; manage the API key separately under `Settings > Models > OpenAI`.
 
 ## App Preview
+
+The following screenshots show earlier releases. The [current guide](docs/reading-experience.md) covers the new controls.
 
 ### Bilingual paragraph reader
 
@@ -258,7 +281,7 @@ PDF parsing, preview generation, and caching happen on the Mac. With the default
 - Paragraph-by-paragraph processing with failure isolation
 - MinerU reading-order reconstruction for multi-column and complex academic layouts
 - MinerU figures, tables, standalone formulas, and code interleaved with the corresponding Reader paragraphs
-- One structure-preserving translation document shared by Translation preview, Full Translation, and Markdown export
+- One source structure with independent paragraph and full translations, each available in Markdown export
 - PDFKit selectable-text extraction with cross-page word and sentence repair
 - Filtering of repeated headers, footers, and runs of extracted chart labels
 - Automatic skipping of detected reference sections, including papers with methods after references
@@ -588,7 +611,13 @@ pages/page-0001.png, page-0002.png, ...
 
 ## Keyboard Shortcuts
 
-- `Command-O`: open a PDF
+- `Command-O` opens a PDF
+- `Shift-Command-V` opens the text editor for paste
+- `Shift-Command-L` opens the paper library
+- `Command-F` searches both languages
+- `Command-G` and `Shift-Command-G` move through matching paragraphs
+- `Command-[` and `Command-]` go back and forward
+- `Shift-Command-N` starts a note on a selection
 - `Command-Return`: translate or resume
 - `Command-Shift-E`: export Markdown
 - `Command-Shift-I`: show the Research Inspector
@@ -631,6 +660,8 @@ Local recovery does not mean all inference is local: the optional OpenAI provide
 
 ## Development And Regression Tests
 
+The [macOS reading workflow and verification guide](docs/reading-experience.md) covers the local development build, keyboard navigation, isolated test data and performance measurements. Downloaded releases can differ.
+
 After changing text extraction or paragraph rules, run:
 
 ```bash
@@ -644,6 +675,9 @@ Run the reading reliability checks as well:
 ```bash
 ./test_openai_client.sh
 ./test_reading_reliability.sh
+./test_reader_search.sh
+./test_selection_lookup.sh
+./test_workspace_store.sh
 ./test_markdown_interaction.sh
 ```
 
@@ -665,6 +699,10 @@ Its workspace is stored in `build-dev.noindex/QAWorkspace`. The development app 
 The fixture command replaces only the named test workspace; do not point it at a real workspace. Its translations are demonstration text, not actual model output. These development steps are not needed by people installing the DMG.
 
 Release packaging uses `build-release.noindex/` for archives, exported apps, and staging copies. Keep temporary builds inside `.noindex` folders so Spotlight does not list them as additional installed apps. The downloadable DMGs remain in `dist/`.
+
+### Verifying the 1.11.0 reader
+
+See [reading and recovery checks](docs/reading-experience.md) for the 105-paragraph resume test, simulated model failures, search benchmarks and isolated first-run checks.
 
 ### Import feedback included in 1.10.0
 

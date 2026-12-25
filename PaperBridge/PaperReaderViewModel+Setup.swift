@@ -33,6 +33,8 @@ extension PaperReaderViewModel {
     }
 
     func refreshLocalSetupStatus() {
+        // Reopening Settings or the guide must not replace an active download’s progress.
+        guard !isLocalSetupBusy else { return }
         ollamaInstallation = localToolInstaller.ollamaInstallationStatus()
         if ollamaInstallation.isInstalled && !isOllamaReachable {
             ollamaInstallStatus = "Ollama is installed but its local service is not connected."
@@ -55,12 +57,14 @@ extension PaperReaderViewModel {
         ollamaInstallTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let applicationURL = try await self.localToolInstaller.installOllama { update in
+                let applicationURL = try await self.localToolInstaller.installOllama { [weak self] update in
                     Task { @MainActor [weak self] in
-                        self?.ollamaInstallProgress = update.progress
-                        self?.ollamaInstallStatus = update.message
+                        guard let self, self.isInstallingOllama, self.ollamaInstallTask?.isCancelled == false else { return }
+                        self.ollamaInstallProgress = update.progress
+                        self.ollamaInstallStatus = update.message
                     }
                 }
+                try Task.checkCancellation()
                 self.ollamaInstallation = OllamaInstallationStatus(applicationURL: applicationURL)
                 self.ollamaInstallProgress = 0.94
                 self.ollamaInstallStatus = "Waiting for Ollama's local API..."
@@ -86,7 +90,7 @@ extension PaperReaderViewModel {
     }
 
     func pullOrUseModel(_ model: RecommendedOllamaModel) {
-        guard !isLocalSetupBusy else { return }
+        guard !isLocalSetupBusy, !isBusy, !isSelectionLookupBusy else { return }
         if isModelInstalled(model.id) {
             useModel(model)
             modelDownloadProgress = 1
@@ -107,25 +111,47 @@ extension PaperReaderViewModel {
         modelDownloadStatus = "Starting the \(model.title) download..."
         modelDownloadError = nil
 
+        let requestedSettings = settings
         modelPullTask = Task { [weak self] in
             guard let self else { return }
             do {
                 try await self.ollamaClient.pullModel(
-                    baseURL: self.settings.ollamaBaseURL,
+                    baseURL: requestedSettings.ollamaBaseURL,
                     model: model.id
-                ) { progress in
+                ) { [weak self] progress in
                     Task { @MainActor [weak self] in
-                        self?.modelDownloadProgress = progress.fractionCompleted
-                        self?.modelDownloadStatus = Self.modelDownloadDescription(progress)
+                        guard let self, self.activeModelDownloadID == model.id,
+                              self.modelPullTask?.isCancelled == false else { return }
+                        self.modelDownloadProgress = progress.fractionCompleted
+                        self.modelDownloadStatus = Self.modelDownloadDescription(progress)
                     }
                 }
 
-                let models = try await self.ollamaClient.listModels(baseURL: self.settings.ollamaBaseURL)
-                self.availableModels = Array(Set(models)).sorted()
-                self.isOllamaReachable = true
-                self.useModel(model)
+                try Task.checkCancellation()
+                let models = try await self.ollamaClient.listModels(baseURL: requestedSettings.ollamaBaseURL)
+                try Task.checkCancellation()
+                // A background download may finish while another paper is being translated.
+                // Never retarget that task or overwrite newer model choices.
+                let current = self.settings
+                let sameServer = requestedSettings.ollamaBaseURL == current.ollamaBaseURL
+                if sameServer {
+                    self.availableModels = Array(Set(models)).sorted()
+                    self.isOllamaReachable = true
+                }
                 self.modelDownloadProgress = 1
-                self.modelDownloadStatus = "\(model.title) is downloaded. \(self.selectedModelStatus(for: model))"
+                if !models.contains(model.id) {
+                    self.modelDownloadError = "Ollama did not report \(model.title) as installed. Refresh status and try again."
+                    self.modelDownloadStatus = "The model installation could not be verified."
+                } else if sameServer, !self.isBusy, !self.isSelectionLookupBusy,
+                          current.translationModel == requestedSettings.translationModel,
+                          current.summaryModel == requestedSettings.summaryModel,
+                          current.explainModel == requestedSettings.explainModel,
+                          current.quickLookupModel == requestedSettings.quickLookupModel {
+                    self.useModel(model)
+                    self.modelDownloadStatus = "\(model.title) is downloaded. \(self.selectedModelStatus(for: model))"
+                } else {
+                    self.modelDownloadStatus = "\(model.title) downloaded. Your model settings were unchanged."
+                }
             } catch is CancellationError {
                 self.modelDownloadStatus = "Model download was cancelled. Ollama can resume it later."
                 self.modelDownloadProgress = nil
@@ -155,10 +181,11 @@ extension PaperReaderViewModel {
             do {
                 let result = try await self.localToolInstaller.installMinerU(
                     prefetchPipelineModels: true
-                ) { update in
+                ) { [weak self] update in
                     Task { @MainActor [weak self] in
-                        self?.minerUInstallProgress = update.progress
-                        self?.minerUInstallStatus = update.message
+                        guard let self, self.isInstallingMinerU, self.minerUInstallTask?.isCancelled == false else { return }
+                        self.minerUInstallProgress = update.progress
+                        self.minerUInstallStatus = update.message
                     }
                 }
 
@@ -194,6 +221,7 @@ extension PaperReaderViewModel {
             try Task.checkCancellation()
             do {
                 let models = try await ollamaClient.listModels(baseURL: settings.ollamaBaseURL)
+                try Task.checkCancellation()
                 availableModels = Array(Set(models)).sorted()
                 isOllamaReachable = true
                 modelRefreshError = nil

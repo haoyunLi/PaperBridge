@@ -96,17 +96,23 @@ struct ParagraphQualityIssue: Identifiable, Equatable {
 }
 
 enum PaperReadingAnalysis {
-    static func sections(in paper: PaperDocument) -> [PaperSection] {
+    // One source pass feeds the outline, reading guide, section queue and quality hints.
+    static func headings(in paper: PaperDocument) -> [Int: String] {
         var headings: [Int: String] = [:]
         for segment in paper.markdownSegments ?? [] where segment.kind == .heading && !segment.isReference {
-            if let id = segment.paragraphID, paper.paragraphs.indices.contains(id - 1) {
+            if let id = segment.paragraphID, id > 0, id <= paper.paragraphs.count {
                 headings[id] = segment.analysisText ?? paper.paragraphs[id - 1]
             }
         }
         for (index, text) in paper.paragraphs.enumerated() where headings[index + 1] == nil {
             headings[index + 1] = TextProcessing.detectedSectionTitle(in: text)
         }
+        return headings
+    }
+
+    static func sections(in paper: PaperDocument, detected: [Int: String]? = nil) -> [PaperSection] {
         guard !paper.paragraphs.isEmpty else { return [] }
+        var headings = detected ?? headings(in: paper)
         if headings[1] == nil { headings[1] = headings.isEmpty ? "Document" : "Opening material" }
         let starts = headings.keys.sorted()
         return starts.enumerated().map { index, start in
@@ -122,7 +128,8 @@ enum PaperReadingAnalysis {
         }.flatMap(\.paragraphIDs)
     }
 
-    static func qualityIssues(in paper: PaperDocument) -> [ParagraphQualityIssue] {
+    static func qualityIssues(in paper: PaperDocument, detected: [Int: String]? = nil) -> [ParagraphQualityIssue] {
+        let titles = detected ?? headings(in: paper)
         let protectedIDs = Set((paper.markdownSegments ?? []).filter {
             $0.kind != .paragraph || $0.isReference
         }.compactMap(\.paragraphID))
@@ -130,7 +137,11 @@ enum PaperReadingAnalysis {
             let id = index + 1
             let text = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !protectedIDs.contains(id), !text.isEmpty,
-                  TextProcessing.detectedSectionTitle(in: text) == nil else { return nil }
+                  titles[id] == nil else { return nil }
+            // Complete sentences cannot match the truncation rules. A numeric
+            // fragment such as "3.14." still needs the detached-number check.
+            if let end = text.last, ".!?。！？:：;；".contains(end),
+               end != "." || text.rangeOfCharacter(from: .letters) != nil { return nil }
             let reason: String?
             if text.range(of: #"[A-Za-z]{2,}[-‐]\s*$"#, options: .regularExpression) != nil {
                 reason = "Possible cut-off word at the end. Compare with the next block and original page."
@@ -145,5 +156,97 @@ enum PaperReadingAnalysis {
             }
             return reason.map { ParagraphQualityIssue(paragraphID: id, reason: $0) }
         }
+    }
+}
+
+/// Index only explicit source labels. Never infer numbering from the position of
+/// an image in the file, or from a model-generated translation.
+struct ReaderResourceIndex {
+    struct Link: Identifiable, Hashable {
+        let id: Int
+        let label: String
+        let kind: MarkdownSegmentKind
+    }
+
+    private var destinations: [String: Link] = [:]
+    private(set) var labels: [Int: String] = [:]
+    private static let figure = #"(?:(?<![\p{L}\d])(?:figure|fig\.?)\h*|图\h*)(S?\d{1,4})"#
+    private static let table = #"(?:(?<![\p{L}\d])(?:table|tab\.?)\h*|表\h*)(S?\d{1,4})"#
+    private static let equation = #"(?:(?<![\p{L}\d])(?:equation|eq\.?)\h*|公式\h*)[（(]?\h*(S?\d{1,4})"#
+    private static let end = #"(?![a-z0-9_]|[.-]\d)"#
+    private static let mentions = try! NSRegularExpression(
+        pattern: "(?i)(?:" + figure + "[a-z]?|" + table + "|" + equation + ")" + end
+    )
+    private static let figureCaption = caption(figure)
+    private static let tableCaption = caption(table)
+    private static let tag = try! NSRegularExpression(pattern: #"\\tag\*?\s*\{\s*([Ss]?\d{1,4})\s*\}"#)
+    private static func caption(_ prefix: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: #"(?i)^\s*(?:\*\*)?"# + prefix + end + #"(?:\*\*)?\h*(?:[.:：。|｜—]|$)"#)
+    }
+
+    init(segments: [PaperMarkdownSegment]) {
+        let blocks = segments.filter { $0.kind != .separator }
+        var candidates: [String: Set<Int>] = [:]
+        var byID: [Int: Set<String>] = [:]
+        var kinds: [Int: MarkdownSegmentKind] = [:]
+        func add(_ label: String, to segment: PaperMarkdownSegment) {
+            candidates[label, default: []].insert(segment.id)
+            byID[segment.id, default: []].insert(label)
+            kinds[segment.id] = segment.kind
+        }
+        for (i, block) in blocks.enumerated() where !block.isReference {
+            switch block.kind {
+            case .image, .table:
+                let isImage = block.kind == .image
+                let caption = isImage ? Self.figureCaption : Self.tableCaption
+                let title = isImage ? "Figure " : "Table "
+                // MinerU writes the caption below a figure and above a table.
+                let neighbor = i + (isImage ? 1 : -1)
+                if blocks.indices.contains(neighbor), !blocks[neighbor].isReference,
+                   let text = blocks[neighbor].analysisText,
+                   let number = Self.capture(caption, in: text) {
+                    add(title + number, to: block)
+                }
+                let source = block.source.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isImage, source.hasPrefix("!["), let stop = source.firstIndex(of: "]"),
+                   let number = Self.capture(caption, in: String(source[..<stop].dropFirst(2))) {
+                    add(title + number, to: block)
+                } else if !isImage, let start = source.range(of: "<caption>", options: .caseInsensitive),
+                          let stop = source.range(of: "</caption>", options: .caseInsensitive), start.upperBound <= stop.lowerBound,
+                          let number = Self.capture(caption, in: String(source[start.upperBound..<stop.lowerBound])) {
+                    add(title + number, to: block)
+                }
+            case .formula:
+                for match in Self.tag.matches(in: block.source, range: NSRange(block.source.startIndex..., in: block.source)) {
+                    add("Equation " + (block.source as NSString).substring(with: match.range(at: 1)).uppercased(), to: block)
+                }
+            default: continue
+            }
+        }
+        for (label, ids) in candidates where ids.count == 1 {
+            guard let id = ids.first, byID[id]?.count == 1, let kind = kinds[id] else { continue }
+            destinations[label] = Link(id: id, label: label, kind: kind)
+            labels[id] = label
+        }
+    }
+
+    func links(in text: String) -> [Link] {
+        guard !destinations.isEmpty else { return [] }
+        let names = ["Figure ", "Table ", "Equation "]
+        let source = text as NSString
+        var result: [Link] = []
+        var seen = Set<Int>()
+        for match in Self.mentions.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            for i in names.indices where match.range(at: i + 1).location != NSNotFound {
+                let label = names[i] + source.substring(with: match.range(at: i + 1)).uppercased()
+                if let link = destinations[label], seen.insert(link.id).inserted { result.append(link) }
+            }
+        }
+        return result
+    }
+
+    private static func capture(_ regex: NSRegularExpression, in text: String) -> String? {
+        guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (text as NSString).substring(with: match.range(at: 1)).uppercased()
     }
 }

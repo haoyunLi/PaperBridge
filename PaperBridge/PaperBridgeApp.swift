@@ -31,6 +31,7 @@ struct PaperBridgeApp: App {
     private var completedGettingStartedRevision = 0
     @StateObject private var viewModel = PaperBridgeApp.makeViewModel()
     @StateObject private var updateController = AppUpdateController()
+    @Environment(\.openSettings) private var openSettings
     @State private var isGettingStartedPresented = false
 
     private static func makeViewModel() -> PaperReaderViewModel {
@@ -59,7 +60,10 @@ struct PaperBridgeApp: App {
                 }
                 .task {
                     #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("--paperbridge-workspace") { return }
+                    if ProcessInfo.processInfo.arguments.contains("--paperbridge-workspace") {
+                        isGettingStartedPresented = ProcessInfo.processInfo.arguments.contains("--paperbridge-test-welcome")
+                        return
+                    }
                     #endif
                     if completedGettingStartedRevision < Self.gettingStartedRevision {
                         isGettingStartedPresented = true
@@ -75,6 +79,9 @@ struct PaperBridgeApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(viewModel.isBusy)
+                Button("Paste Text…", action: viewModel.showPasteSheet)
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                    .disabled(viewModel.isBusy)
             }
 
             CommandGroup(after: .appInfo) {
@@ -104,20 +111,28 @@ struct PaperBridgeApp: App {
                     viewModel.workspaceMode = .summary
                 }
                 .keyboardShortcut("1", modifiers: .command)
-                .disabled(viewModel.loadedPaper == nil)
+                .disabled(viewModel.loadedPaper == nil || viewModel.pendingImport != nil)
 
                 Button("Find in Paper") {
                     viewModel.focusReaderSearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                .disabled(viewModel.loadedPaper == nil)
+                .disabled(viewModel.loadedPaper == nil || viewModel.pendingImport != nil)
 
                 Button("Run Current Workspace Task") {
-                    if viewModel.primarySetupMessage != nil { isGettingStartedPresented = true }
-                    else { viewModel.performPrimaryWorkspaceAction() }
+                    if viewModel.primarySetupMessage == nil {
+                        viewModel.performPrimaryWorkspaceAction()
+                    } else if viewModel.settings.aiProvider == .openAI {
+                        viewModel.isAISettingsRequested = true
+                        openSettings()
+                    } else {
+                        isGettingStartedPresented = true
+                    }
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!viewModel.canPerformPrimaryWorkspaceAction)
+                .disabled(!viewModel.canPerformPrimaryWorkspaceAction || viewModel.isPastePresented ||
+                          viewModel.isLibraryPresented || viewModel.isParagraphEditorPresented ||
+                          viewModel.isGlossaryPresented || isGettingStartedPresented)
 
                 Button("Generate Summary") {
                     viewModel.workspaceMode = .summary
@@ -139,13 +154,17 @@ struct PaperBridgeApp: App {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(!viewModel.canExport)
 
-                Button("Show Research Inspector") {
-                    viewModel.isInspectorPresented = true
-                }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button(viewModel.isInspectorPresented ? "Hide Research Inspector" : "Show Research Inspector",
+                       action: viewModel.toggleInspector)
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(viewModel.loadedPaper == nil || viewModel.pendingImport != nil)
             }
 
             CommandMenu("Selection") {
+                Button("Edit Selection Note", action: viewModel.editSelectionNote)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(viewModel.activeTextSelection == nil || viewModel.pendingImport != nil)
+
                 Button("Undo Highlight or Note Change") {
                     viewModel.undoAnnotationChange()
                 }
@@ -167,7 +186,7 @@ struct PaperBridgeApp: App {
                     viewModel.applyHighlight(.amber)
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-                .disabled(viewModel.activeTextSelection == nil)
+                .disabled(viewModel.activeTextSelection == nil || viewModel.pendingImport != nil)
             }
         }
 
@@ -183,7 +202,13 @@ struct PaperBridgeApp: App {
     }
 
     private func finishGettingStarted(openPDF: Bool) {
+        #if DEBUG
+        if !ProcessInfo.processInfo.arguments.contains("--paperbridge-workspace") {
+            completedGettingStartedRevision = Self.gettingStartedRevision
+        }
+        #else
         completedGettingStartedRevision = Self.gettingStartedRevision
+        #endif
         isGettingStartedPresented = false
 
         guard openPDF else { return }

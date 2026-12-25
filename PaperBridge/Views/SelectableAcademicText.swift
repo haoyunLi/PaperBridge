@@ -7,7 +7,14 @@ struct SelectableAcademicText: NSViewRepresentable {
     let paragraphID: Int
     let side: ReaderTextSide
     let annotations: [PaperAnnotation]
-    var font = NSFont(name: "NewYork-Regular", size: 16) ?? NSFont.systemFont(ofSize: 16)
+    var searchQuery = ""
+    var font = SelectableAcademicText.readingFont(size: 16)
+
+    static func readingFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        guard let descriptor = system.fontDescriptor.withDesign(.serif) else { return system }
+        return NSFont(descriptor: descriptor, size: size) ?? system
+    }
     var textColor = NSColor.labelColor
     var lineSpacing: CGFloat = 5
     var scope: TextSelectionScope = .reader
@@ -60,21 +67,21 @@ struct SelectableAcademicText: NSViewRepresentable {
         context.coordinator.parent = self
         defer { context.coordinator.navigateIfNeeded(in: textView) }
         let appearance = readingAppearance?.clamped
-        let font = appearance.map { NSFont(name: self.font.fontName, size: $0.fontSize) ?? NSFont.systemFont(ofSize: $0.fontSize) } ?? self.font
+        let font = appearance.map {
+            NSFont(descriptor: self.font.fontDescriptor, size: max(13, $0.fontSize + self.font.pointSize - 16)) ?? self.font
+        } ?? self.font
         let lineSpacing = appearance.map { CGFloat($0.lineSpacing) } ?? self.lineSpacing
 
         var hasher = Hasher()
         hasher.combine(text)
         hasher.combine(annotations)
+        hasher.combine(searchQuery)
         hasher.combine(font.fontName)
         hasher.combine(font.pointSize)
         hasher.combine(lineSpacing)
         let contentSignature = hasher.finalize()
 
-        guard textView.contentSignature != contentSignature else {
-            textView.invalidateIntrinsicContentSize()
-            return
-        }
+        guard textView.contentSignature != contentSignature else { return }
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = lineSpacing
@@ -89,6 +96,8 @@ struct SelectableAcademicText: NSViewRepresentable {
             ]
         )
 
+        // Ephemeral search marks go below saved annotations and never change the source text.
+        Self.emphasizeMatches(in: attributedText, query: searchQuery)
         for annotation in annotations {
             guard let range = annotation.resolvedRange(in: text),
                   NSMaxRange(range) <= attributedText.length else {
@@ -114,7 +123,7 @@ struct SelectableAcademicText: NSViewRepresentable {
             }
         }
 
-        let previousSelection = textView.selectedRange()
+        let previousSelection = textView.string == text ? textView.selectedRange() : NSRange(location: 0, length: 0)
         context.coordinator.isApplyingContent = true
         textView.textStorage?.setAttributedString(attributedText)
         if NSMaxRange(previousSelection) <= attributedText.length {
@@ -123,6 +132,24 @@ struct SelectableAcademicText: NSViewRepresentable {
         textView.contentSignature = contentSignature
         context.coordinator.isApplyingContent = false
         textView.invalidateIntrinsicContentSize()
+    }
+
+    static func emphasizeMatches(in text: NSMutableAttributedString, query: String) {
+        guard !query.isEmpty else { return }
+        let source = text.string as NSString
+        var start = 0
+        while start < source.length {
+            let range = source.range(of: query, options: .caseInsensitive,
+                                     range: NSRange(location: start, length: source.length - start),
+                                     locale: .current)
+            guard range.location != NSNotFound, range.length > 0 else { break }
+            text.addAttributes([
+                .backgroundColor: NSColor(PaperBridgeTheme.warning).withAlphaComponent(0.25),
+                .underlineStyle: NSUnderlineStyle.thick.rawValue,
+                .underlineColor: NSColor(PaperBridgeTheme.accent)
+            ], range: range)
+            start = NSMaxRange(range)
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -142,7 +169,8 @@ struct SelectableAcademicText: NSViewRepresentable {
                   request.annotation.locator == parent.locator else { return }
             lastNavigationID = request.id
             DispatchQueue.main.async { [weak self, weak textView] in
-                guard let self, let textView, self.lastNavigationID == request.id else { return }
+                guard let self, let textView, self.lastNavigationID == request.id,
+                      self.parent.navigationRequest?.id == request.id else { return }
                 guard let range = request.annotation.resolvedRange(in: self.parent.text) else {
                     self.parent.onNavigationFailure?()
                     return

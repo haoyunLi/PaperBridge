@@ -270,49 +270,173 @@ enum AcademicMarkdownProcessor {
         return text
     }
 
-    static func protectForTranslation(_ markdown: String) -> ProtectedMarkdownPayload {
-        let patterns = [
-            #"(?s)!\[[^\]]*\]\([^)]+\)"#,
-            #"(?s)\$\$.*?\$\$"#,
-            #"(?s)\\\[.*?\\\]"#,
-            #"(?s)\\\(.*?\\\)"#,
-            #"`[^`\n]+`"#,
-            #"https?://[^\s)>]+"#,
-            #"<[^>]+>"#,
-            #"(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$"#
-        ]
-        var protectedText = markdown
+    // Match left to right, once. Repeated replacement passes can hide an already
+    // protected URL inside a code or HTML token, leaving a literal placeholder.
+    private static let tokenPattern = #"__PAPERBRIDGE_(?:TOKEN|BREAK)_\d+__"#
+    private static let tokenRegex = try! NSRegularExpression(pattern: tokenPattern)
+    private static let inlineRegex = try! NSRegularExpression(pattern: [
+        tokenPattern,
+        #"!\[[^\]]*\]\((?:[^()]|\([^()]*\))+\)"#,
+        #"(?s:\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\))"#,
+        #"(?<!\\)\$(?!\$)(?:\\.|[^$\\\n])+\$"#,
+        #"\x60[^\x60\n]+\x60"#,
+        #"(?<=\])\((?:[^()\n]|\([^()\n]*\))+\)"#,
+        #"https?://[^\s)>]+"#,
+        #"</?[A-Za-z][^>]*>"#
+    ].joined(separator: "|"))
+
+    static func protectForTranslation(_ markdown: String, tokenOffset: Int = 0) -> ProtectedMarkdownPayload {
+        var protectedText = ""
         var replacements: [String: String] = [:]
-        var tokenIndex = 1
-
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            let range = NSRange(protectedText.startIndex..<protectedText.endIndex, in: protectedText)
-            let matches = regex.matches(in: protectedText, range: range)
-            for match in matches.reversed() {
-                guard let swiftRange = Range(match.range, in: protectedText) else { continue }
-                let token = String(format: "__PAPERBRIDGE_TOKEN_%04d__", tokenIndex)
-                replacements[token] = String(protectedText[swiftRange])
-                protectedText.replaceSubrange(swiftRange, with: token)
-                tokenIndex += 1
-            }
+        var cursor = markdown.startIndex
+        let range = NSRange(markdown.startIndex..., in: markdown)
+        for match in inlineRegex.matches(in: markdown, range: range) {
+            guard let span = Range(match.range, in: markdown) else { continue }
+            let token = String(format: "__PAPERBRIDGE_TOKEN_%04d__", tokenOffset + replacements.count + 1)
+            replacements[token] = String(markdown[span])
+            protectedText += markdown[cursor..<span.lowerBound] + token
+            cursor = span.upperBound
         }
-
+        protectedText += markdown[cursor...]
         return ProtectedMarkdownPayload(text: protectedText, replacements: replacements)
+    }
+
+    private static func tokens(in text: String) -> [String] {
+        tokenRegex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            Range($0.range, in: text).map { String(text[$0]) }
+        }
     }
 
     static func restoreProtectedTokens(
         in translatedText: String,
         from payload: ProtectedMarkdownPayload
     ) throws -> String {
-        var restored = translatedText
-        for token in payload.replacements.keys.sorted() {
-            guard restored.contains(token), let original = payload.replacements[token] else {
+        let expected = tokens(in: payload.text)
+        guard tokens(in: translatedText) == expected else {
+            throw AcademicMarkdownError.protectedTokenChanged(expected.first ?? "unexpected token")
+        }
+        var restored = ""
+        var cursor = translatedText.startIndex
+        for token in expected {
+            guard let span = translatedText.range(of: token, range: cursor..<translatedText.endIndex),
+                  let original = payload.replacements[token] else {
                 throw AcademicMarkdownError.protectedTokenChanged(token)
             }
-            restored = restored.replacingOccurrences(of: token, with: original)
+            restored += translatedText[cursor..<span.lowerBound] + original
+            cursor = span.upperBound
         }
+        restored += translatedText[cursor...]
         return restored.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    struct ConnectedBatch {
+        struct Part {
+            let paragraphID: Int
+            let payload: ProtectedMarkdownPayload
+        }
+        var parts: [Part] = []
+
+        private func boundary(_ index: Int) -> String { "__PAPERBRIDGE_BREAK_\(index)__" }
+
+        var text: String {
+            parts.enumerated().map { index, part in
+                (index == 0 ? "" : "\n\n\(boundary(index))\n\n") + part.payload.text
+            }.joined()
+        }
+
+        func restore(_ translation: String) throws -> [String] {
+            let blocks: [String]
+            if parts.count > 1 && !translation.contains("__PAPERBRIDGE_BREAK_") {
+                // TranslateGemma can omit all break labels while keeping Markdown
+                // paragraphs. Accept only exact alignment and validate each token below.
+                blocks = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: #"\r?\n(?:[ \t]*\r?\n)+"#, with: "\n\n", options: .regularExpression)
+                    .components(separatedBy: "\n\n")
+                guard blocks.count == parts.count else {
+                    throw AcademicMarkdownError.protectedTokenChanged("paragraph boundaries")
+                }
+            } else {
+                var remaining = translation[...]
+                blocks = try parts.indices.map { index in
+                    guard index + 1 < parts.count else { return String(remaining) }
+                    let marker = boundary(index + 1)
+                    guard let split = remaining.range(of: marker) else {
+                        throw AcademicMarkdownError.protectedTokenChanged(marker)
+                    }
+                    let content = remaining[..<split.lowerBound]
+                    remaining = remaining[split.upperBound...]
+                    return String(content)
+                }
+            }
+            return try zip(parts, blocks).map { part, content in
+                let result = try restoreProtectedTokens(in: content, from: part.payload)
+                guard !result.isEmpty else {
+                    throw AcademicMarkdownError.protectedTokenChanged("empty block")
+                }
+                return result
+            }
+        }
+    }
+
+    static func protectedChunks(_ text: String, maxChars: Int) -> [String] {
+        let chunks = TextProcessing.chunkParagraph(text, maxChars: maxChars)
+        guard chunks.count > 1, text.contains("__PAPERBRIDGE_"),
+              chunks.flatMap({ tokens(in: $0) }) != tokens(in: text) else { return chunks }
+        // A long, unspaced word can force a split through a token. Keep that
+        // sentence together instead of sending two unusable token fragments.
+        return TextProcessing.splitIntoSentences(text)
+    }
+
+    static func connectedBatches(
+        segments: [PaperMarkdownSegment],
+        maxChars: Int = TextProcessing.connectedTranslationBatchChars
+    ) -> [ConnectedBatch] {
+        var batches: [ConnectedBatch] = []
+        var batch = ConnectedBatch()
+        var length = 0
+        var tokenOffset = 0
+        for segment in segments where !segment.isReference && segment.kind.isTranslatable {
+            guard let id = segment.paragraphID else { continue }
+            let protected = protectForTranslation(segment.source, tokenOffset: tokenOffset)
+            tokenOffset += protected.replacements.count
+            for text in protectedChunks(protected.text, maxChars: maxChars) {
+                let count = text.count
+                if !batch.parts.isEmpty && length + 36 + count > maxChars {
+                    batches.append(batch)
+                    batch = ConnectedBatch()
+                    length = 0
+                }
+                let payload = ProtectedMarkdownPayload(text: text, replacements: protected.replacements)
+                length += count + (batch.parts.isEmpty ? 0 : 36)
+                batch.parts.append(.init(paragraphID: id, payload: payload))
+            }
+        }
+        if !batch.parts.isEmpty { batches.append(batch) }
+        return batches
+    }
+
+    static func connectedMarkdown(
+        segments: [PaperMarkdownSegment],
+        translatedParts: [Int: [String]],
+        failedParagraphs: Set<Int>
+    ) -> String {
+        render(segments: segments) { segment in
+            guard !segment.isReference, let id = segment.paragraphID else { return segment.source }
+            if failedParagraphs.contains(id) {
+                return "> Translation unavailable. Original text follows.\n\n" + segment.source
+            }
+            guard let parts = translatedParts[id], !parts.isEmpty else { return segment.source }
+            let text = parts.joined(separator: " ")
+            switch segment.kind {
+            case .heading, .listItem, .quote:
+                let body = replacingMatches(
+                    in: text, pattern: #"(?m)^[ \t]*(?:#{1,6}|[-+*]|\d+[.)]|>)\s+"#, template: ""
+                )
+                return applyStructure(of: segment, to: body)
+            default:
+                return text
+            }
+        }
     }
 
     static func translatedMarkdown(

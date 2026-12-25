@@ -3,542 +3,402 @@ import SwiftUI
 
 struct OnboardingView: View {
     private enum Page: Int, CaseIterable, Identifiable {
-        case welcome
-        case ollama
-        case translation
-        case minerU
-        case explanation
-        case ready
+        case welcome, ollama, translation, minerU, explanation, ready
 
         var id: Int { rawValue }
 
         var title: String {
             switch self {
-            case .welcome: return "Welcome"
+            case .welcome: return "Start reading"
             case .ollama: return "Ollama"
             case .translation: return "Translation model"
             case .minerU: return "MinerU parser"
             case .explanation: return "Explanation model"
-            case .ready: return "Ready"
+            case .ready: return "Setup summary"
             }
         }
 
         var icon: String {
             switch self {
-            case .welcome: return "book.pages"
-            case .ollama: return "externaldrive.connected.to.line.below"
+            case .welcome: return "book"
+            case .ollama: return "cpu"
             case .translation: return "character.book.closed"
             case .minerU: return "doc.text.magnifyingglass"
-            case .explanation: return "sparkles"
-            case .ready: return "checkmark.seal"
+            case .explanation: return "text.bubble"
+            case .ready: return "checklist"
             }
         }
+    }
+
+    private struct StepStatus {
+        let label: String
+        var symbol: String? = nil
     }
 
     @ObservedObject var viewModel: PaperReaderViewModel
     let onFinish: (_ openPDF: Bool) -> Void
     @State private var page: Page = .welcome
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
             stepRail
-            Divider()
-
             VStack(spacing: 0) {
                 ScrollView {
                     pageContent
                         .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(32)
+                        .padding(28)
                 }
+                // Give each step its own scroll position without resetting on progress updates.
+                .id(page)
+                .transition(reduceMotion ? .identity : .opacity)
                 .scrollIndicators(.visible)
-
                 Divider()
                 footer
             }
         }
-        .frame(width: 980, height: 730)
+        .frame(width: 904, height: 556)
         .background(PaperBridgeTheme.canvas)
         .tint(PaperBridgeTheme.accent)
-        .interactiveDismissDisabled(viewModel.isLocalSetupBusy)
-        .task {
-            viewModel.refreshLocalSetupStatus()
-        }
+        .task { viewModel.refreshLocalSetupStatus() }
     }
 
     private var stepRail: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
-                AppIconBadge(size: 42)
+                AppIconBadge(size: 36)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("PaperBridge")
                         .font(.system(size: 19, weight: .semibold, design: .serif))
                     Text("Getting started")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                        .foregroundStyle(PaperBridgeTheme.paperWhite.opacity(0.8))
                 }
             }
-            .padding(.bottom, 30)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 20)
 
             ForEach(Page.allCases) { item in
-                HStack(spacing: 11) {
-                    ZStack {
-                        Circle()
-                            .fill(stepColor(for: item).opacity(item.rawValue <= page.rawValue ? 1 : 0.10))
-                            .frame(width: 30, height: 30)
-
-                        if item.rawValue < page.rawValue {
-                            Image(systemName: "circle.fill")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                        } else {
-                            Image(systemName: item.icon)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(item == page ? .white : .secondary)
-                        }
-                    }
-
-                    Text(item.title)
-                        .font(.callout.weight(item == page ? .semibold : .regular))
-                        .foregroundStyle(item.rawValue <= page.rawValue ? PaperBridgeTheme.ink : Color.secondary)
-                }
-                .padding(.vertical, 9)
+                stepButton(item)
             }
 
-            Spacer()
-
-            Label("Local by default · OpenAI is opt-in", systemImage: "lock.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(PaperBridgeTheme.accentDark)
-                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button {
+                viewModel.refreshLocalSetupStatus()
+            } label: {
+                Label(isChecking ? "Checking tools…" : "Refresh status", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isLocalSetupBusy || isChecking)
+            .help("Check Ollama, local models and MinerU again")
         }
-        .padding(26)
-        .frame(width: 230)
+        .foregroundStyle(PaperBridgeTheme.paperWhite)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 24)
+        .frame(width: 232)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(PaperBridgeTheme.surface)
+        .background(PaperBridgeTheme.sidebar)
+    }
+
+    private func stepButton(_ item: Page) -> some View {
+        let status = stepStatus(item)
+        let isCurrent = page == item
+        return Button {
+            showPage(item)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 15))
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.body.weight(isCurrent ? .semibold : .regular))
+                    if let status {
+                        Text(status.label)
+                            .font(.callout)
+                            .foregroundStyle(PaperBridgeTheme.paperWhite.opacity(isCurrent ? 0.95 : 0.75))
+                    }
+                }
+                Spacer(minLength: 0)
+                if let symbol = status?.symbol {
+                    Image(systemName: symbol)
+                        .font(.callout)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(isCurrent ? Color(nsColor: PaperBridgeTheme.accentNSColor) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(status?.label ?? "")
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
+    private var isChecking: Bool {
+        viewModel.isRefreshingModels || viewModel.isRefreshingMinerU
+    }
+
+    // A visit never marks a step complete. Installed tools may be offline or unused.
+    private func stepStatus(_ item: Page) -> StepStatus? {
+        let checking = StepStatus(label: "Checking…")
+        let warning = StepStatus(label: "Needs attention", symbol: "exclamationmark.triangle")
+        switch item {
+        case .welcome, .ready:
+            return nil
+        case .ollama:
+            if viewModel.isInstallingOllama { return StepStatus(label: "Setting up…", symbol: "clock") }
+            if viewModel.isRefreshingModels { return checking }
+            if viewModel.isOllamaReachable { return StepStatus(label: "Connected", symbol: "checkmark") }
+            if viewModel.ollamaInstallError != nil { return warning }
+            return StepStatus(label: viewModel.ollamaInstallation.isInstalled ? "Installed · offline" : "Not installed")
+        case .minerU:
+            if viewModel.isInstallingMinerU { return StepStatus(label: "Installing…", symbol: "clock") }
+            if viewModel.isRefreshingMinerU { return checking }
+            if viewModel.minerUInstallError != nil { return warning }
+            if viewModel.minerUStatus.isAvailable {
+                return StepStatus(label: viewModel.settings.pdfExtractionMode == .pdfKitOnly
+                                  ? "Installed · off" : "Installed", symbol: "checkmark")
+            }
+            return StepStatus(label: viewModel.settings.pdfExtractionMode == .minerUOnly
+                              ? "Required by settings" : "Optional")
+        case .translation, .explanation:
+            let models = item == .translation ? RecommendedOllamaModel.translationModels : RecommendedOllamaModel.assistantModels
+            if models.contains(where: { $0.id == viewModel.activeModelDownloadID }) {
+                return StepStatus(label: "Downloading…", symbol: "arrow.down.circle")
+            }
+            if viewModel.isRefreshingModels { return checking }
+            if models.contains(where: { $0.id == viewModel.lastModelDownloadID }), viewModel.modelDownloadError != nil {
+                return warning
+            }
+            guard viewModel.isOllamaReachable else { return StepStatus(label: "Ollama offline") }
+            let selected = item == .translation ? viewModel.settings.translationModel : viewModel.settings.explainModel
+            if viewModel.isModelInstalled(selected) {
+                let shared = item == .explanation && selected == viewModel.settings.translationModel
+                return StepStatus(label: shared ? "Uses translation model" : "Selected", symbol: "checkmark")
+            }
+            if models.contains(where: { viewModel.isModelInstalled($0.id) }) {
+                return StepStatus(label: "Choose a model")
+            }
+            return StepStatus(label: item == .translation ? "No model selected" : "Optional")
+        }
+    }
+
+    private func showPage(_ destination: Page) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            page = destination
+        }
     }
 
     @ViewBuilder
     private var pageContent: some View {
         switch page {
-        case .welcome:
-            welcomePage
-        case .ollama:
-            ollamaPage
-        case .translation:
-            translationPage
-        case .minerU:
-            minerUPage
-        case .explanation:
-            explanationPage
-        case .ready:
-            readyPage
+        case .welcome: welcomePage
+        case .ollama: ollamaPage
+        case .translation: translationPage
+        case .minerU: minerUPage
+        case .explanation: explanationPage
+        case .ready: readyPage
         }
     }
 
     private var welcomePage: some View {
         VStack(alignment: .leading, spacing: 24) {
             pageHeading(
-                eyebrow: "FIRST LAUNCH",
-                title: "Build your local reading stack.",
-                detail: "PaperBridge can set up the local runtime, AI model, and structured PDF parser without Terminal. You stay in control of every download."
+                title: "Read without setup",
+                detail: "Open a PDF to search, highlight and take notes. You can add translation and explanations whenever you need them."
             )
 
-            VStack(spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    welcomeCard(
-                        number: "01",
-                        title: "Ollama runtime",
-                        detail: "Runs every model locally and exposes the localhost API PaperBridge uses.",
-                        icon: "externaldrive.connected.to.line.below"
-                    )
-                    welcomeCard(
-                        number: "02",
-                        title: "TranslateGemma",
-                        detail: "Choose 4B, 12B, or 27B based on your Mac's memory and desired quality.",
-                        icon: "character.book.closed.fill"
-                    )
-                }
-
-                HStack(alignment: .top, spacing: 14) {
-                    welcomeCard(
-                        number: "03",
-                        title: "MinerU parser",
-                        detail: "Optional, but strongly recommended for the best paper structure, figures, tables, and formulas.",
-                        icon: "doc.text.magnifyingglass"
-                    )
-                    welcomeCard(
-                        number: "04",
-                        title: "Explanation model",
-                        detail: "A fully optional specialist for summaries, simpler explanations, and quick lookup.",
-                        icon: "sparkles"
-                    )
-                }
-            }
-
-            SurfaceCard(accent: PaperBridgeTheme.accent) {
-                HStack(alignment: .top, spacing: 14) {
-                    Image(systemName: "network.slash")
-                        .font(.title2)
+            SurfaceCard(contentPadding: 20) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Practice paper · Original")
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(PaperBridgeTheme.accent)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Local after setup")
-                            .font(.headline)
-                        Text("Internet is used to download tools, models, and signed app updates. PDFs, extracted text, translations, summaries, and explanations are not uploaded.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text("Readers need to connect a claim to the method and evidence that support it.")
+                        .font(.system(size: 17, design: .serif))
+                        .lineSpacing(4)
+                    Divider()
+                    Text("Example translation")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(PaperBridgeTheme.translationInk)
+                    Text("读者需要把论文中的论点与支撑它的研究方法和证据联系起来。")
+                        .font(.system(size: 16))
+                        .lineSpacing(4)
+                        .environment(\.locale, Locale(identifier: "zh-Hans"))
                 }
+                .foregroundStyle(PaperBridgeTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
             }
+
+            if viewModel.loadedPaper == nil {
+                Button("Try the practice paper") {
+                    viewModel.loadSamplePaper()
+                    onFinish(false)
+                }
+                .disabled(viewModel.isBusy)
+                .help("Open a fictional paper without sending a model request")
+            }
+
+            Text("Ollama runs on this Mac. For online translation, choose OpenAI in Settings → Models. Sending text requires permission each session and may incur API charges.")
+                .font(.callout)
+                .foregroundStyle(PaperBridgeTheme.originalLabel)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var ollamaPage: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 24) {
             pageHeading(
-                eyebrow: "REQUIRED FOR LOCAL AI",
-                title: "Start with Ollama.",
-                detail: "Ollama is the local model runtime. PaperBridge installs the official signed app for your macOS user, or starts an existing installation."
+                title: "Run models on your Mac",
+                detail: "Ollama runs local translation and explanation models. Start it before downloading a model, or skip this step to read without AI."
             )
-
-            SurfaceCard(
-                isHighlighted: viewModel.isOllamaReachable,
-                accent: PaperBridgeTheme.success
-            ) {
+            SurfaceCard(contentPadding: 20) {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 14) {
-                        Image(systemName: viewModel.isOllamaReachable ? "checkmark.circle.fill" : "externaldrive.badge.plus")
-                            .font(.system(size: 30))
-                            .foregroundStyle(viewModel.isOllamaReachable ? PaperBridgeTheme.success : PaperBridgeTheme.accent)
-
+                    HStack(spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(ollamaTitle)
-                                .font(.title3.weight(.semibold))
+                            Text("Ollama")
+                                .font(.headline)
                             Text(viewModel.ollamaInstallStatus)
-                                .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-
-                        Spacer()
-
+                        Spacer(minLength: 0)
                         if viewModel.isInstallingOllama {
-                            Button("Cancel", role: .cancel) {
-                                viewModel.cancelOllamaInstall()
-                            }
+                            Button("Cancel setup", action: viewModel.cancelOllamaInstall)
                         } else if !viewModel.isOllamaReachable {
-                            Button {
+                            Button(viewModel.ollamaInstallation.isInstalled ? "Start Ollama" : "Install Ollama") {
                                 viewModel.installOrStartOllama()
-                            } label: {
-                                Label(
-                                    viewModel.ollamaInstallation.isInstalled ? "Start Ollama" : "Install Ollama",
-                                    systemImage: viewModel.ollamaInstallation.isInstalled ? "play.fill" : "arrow.down.circle.fill"
-                                )
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(viewModel.isLocalSetupBusy)
+                            .disabled(viewModel.isLocalSetupBusy || viewModel.isRefreshingModels)
                         }
                     }
-
                     if viewModel.isInstallingOllama {
-                        if let progress = viewModel.ollamaInstallProgress {
-                            ProgressView(value: progress)
-                                .progressViewStyle(.linear)
-                        } else {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
+                        setupProgress(viewModel.ollamaInstallProgress, label: "Ollama setup")
                     }
-
-                    if let error = viewModel.ollamaInstallError {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if let error = viewModel.ollamaInstallError, !viewModel.isOllamaReachable {
+                        setupError(error)
                     }
-
+                    Divider()
                     HStack {
-                        Label("Installs to ~/Applications", systemImage: "folder")
-                        Label("No administrator password", systemImage: "person.badge.key")
+                        Text("Installs in ~/Applications for your Mac account")
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Link("Open official Ollama download", destination: URL(string: "https://ollama.com/download/mac")!)
+                        Link("Official download", destination: URL(string: "https://ollama.com/download/mac")!)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
                 }
             }
-
-            callout(
-                title: "Already installed?",
-                detail: "Click Start Ollama, then Refresh. PaperBridge connects only to localhost, 127.0.0.1, or ::1.",
-                icon: "arrow.clockwise"
-            )
+            if viewModel.isOllamaReachable {
+                Text("Choose a translation model next. If you already have one, check the selected model in Setup summary.")
+            } else {
+                Text("Already running Ollama? Choose Refresh status to check the connection. You can change the local address in Settings → Models.")
+            }
         }
     }
 
     private var translationPage: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             pageHeading(
-                eyebrow: "REQUIRED FOR TRANSLATION",
-                title: "Choose a TranslateGemma size.",
-                detail: "All three models support the same translation workflow. Larger models use more disk and memory and generally produce stronger translations."
+                title: "Choose a translation model",
+                detail: "Download one TranslateGemma model for local translation. Larger models need more disk space and memory."
             )
-
-            HStack {
-                Label("This Mac: \(physicalMemoryGB) GB memory", systemImage: "desktopcomputer")
-                Spacer()
-                Label("Suggested: \(suggestedTranslationModel.title)", systemImage: "wand.and.stars")
-                    .foregroundStyle(PaperBridgeTheme.accentDark)
-            }
-            .font(.callout.weight(.semibold))
-            .padding(12)
-            .background(PaperBridgeTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10))
-
+            Text("This Mac has \(physicalMemoryGB) GB of memory. Suggested model: \(suggestedTranslationModel.title)")
+                .font(.callout.weight(.medium))
+                .monospacedDigit()
+            modelPrerequisite
             ForEach(RecommendedOllamaModel.translationModels) { model in
                 modelCard(model)
-            }
-
-            if !viewModel.isOllamaReachable {
-                Label("Start Ollama on the previous step before downloading a model.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
             }
         }
     }
 
     private var minerUPage: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 24) {
             pageHeading(
-                eyebrow: "OPTIONAL · RECOMMENDED FOR THE BEST EXPERIENCE",
-                title: "Turn PDFs into structured papers.",
-                detail: "PaperBridge works without MinerU, but installing it gives the bilingual reader a much better understanding of academic layout and reading order."
+                title: "Read complex PDFs with MinerU",
+                detail: "Recommended for multi-column papers. MinerU detects sections, figures, tables and formulas to help preserve reading order in the reader and Markdown exports."
             )
-
-            SurfaceCard(isHighlighted: true, accent: PaperBridgeTheme.accent) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(PaperBridgeTheme.accent)
-                        Text("Recommended PaperBridge setup")
-                            .font(.headline)
-                        Spacer()
-                        Text("BEST EXPERIENCE")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(PaperBridgeTheme.accentDark)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(PaperBridgeTheme.accentSoft, in: Capsule())
-                    }
-
-                    Label("Restores section hierarchy and multi-column reading order", systemImage: "list.bullet.indent")
-                    Label("Keeps figures, captions, tables, and formulas in the correct position", systemImage: "photo.on.rectangle")
-                    Label("Produces structured Markdown and stronger bilingual exports", systemImage: "doc.richtext")
-                }
-                .font(.callout)
-            }
-
-            SurfaceCard(
-                isHighlighted: viewModel.minerUStatus.isAvailable,
-                accent: PaperBridgeTheme.success
-            ) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "doc.text.magnifyingglass")
-                            .font(.title2)
-                            .foregroundStyle(PaperBridgeTheme.accent)
-
+            SurfaceCard(contentPadding: 20) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text("MinerU structured PDF parser")
-                                    .font(.headline)
-                                Text("OPTIONAL")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(PaperBridgeTheme.accentDark)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(PaperBridgeTheme.accentSoft, in: Capsule())
-                            }
-                            Text(viewModel.minerUStatus.isAvailable ? "MinerU is ready for structured paper parsing." : "Several-gigabyte local installation. The first setup can take a while.")
-                                .font(.callout)
+                            Text(viewModel.minerUStatus.isAvailable ? "MinerU installed" : "MinerU parser")
+                                .font(.headline)
+                            Text("Includes a local Python environment and several GB of models. You can keep reading while they download.")
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-
-                        Spacer()
-
+                        Spacer(minLength: 0)
                         if viewModel.isInstallingMinerU {
-                            Button("Cancel", role: .cancel) {
-                                viewModel.cancelMinerUInstall()
-                            }
+                            Button("Cancel setup", action: viewModel.cancelMinerUInstall)
                         } else {
-                            Button {
+                            Button(viewModel.minerUStatus.isAvailable ? "Update MinerU" : "Install MinerU") {
                                 viewModel.installManagedMinerU()
-                            } label: {
-                                Label(
-                                    viewModel.minerUStatus.isAvailable ? "Update MinerU" : "Install MinerU",
-                                    systemImage: "arrow.down.circle.fill"
-                                )
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(viewModel.isLocalSetupBusy)
+                            .disabled(viewModel.isLocalSetupBusy || viewModel.isRefreshingMinerU)
                         }
                     }
-
                     if viewModel.isInstallingMinerU {
-                        if let progress = viewModel.minerUInstallProgress {
-                            ProgressView(value: progress)
-                                .progressViewStyle(.linear)
-                        } else {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
+                        setupProgress(viewModel.minerUInstallProgress, label: "MinerU setup")
                         Text(viewModel.minerUInstallStatus)
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
-                    }
-
-                    if let error = viewModel.minerUInstallError {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let error = viewModel.minerUInstallError {
+                        setupError(error)
                     }
                 }
             }
+            Text(parserDescription)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-            callout(
-                title: "PDFKit remains available",
-                detail: "The built-in fallback preserves and displays the exact original PDF, but MinerU is strongly recommended for more accurate bilingual reading order, paragraph structure, figures, tables, and formulas.",
-                icon: "doc.viewfinder"
-            )
+    private var parserDescription: String {
+        switch viewModel.settings.pdfExtractionMode {
+        case .minerUOnly:
+            return "MinerU only is selected. To open PDFs without MinerU, change the parser in Settings → Parsing."
+        case .pdfKitOnly:
+            return "PDFKit currently opens the original pages and extracts selectable text. Installing or updating MinerU here makes it the preferred parser."
+        case .minerUPreferred:
+            return "MinerU is optional. Without it, built-in PDFKit shows the original pages and extracts selectable text. Use Original to check the printed layout."
         }
     }
 
     private var explanationPage: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 16) {
             pageHeading(
-                eyebrow: "OPTIONAL AI ENHANCEMENT",
-                title: "Choose a specialist explainer.",
-                detail: "This download is completely optional. TranslateGemma can already summarize and explain; a compact general model can make those tasks faster or more capable."
+                title: "Add an explanation model",
+                detail: "This step is optional. You can reuse your translation model. Choosing a model here assigns it to summaries, explanations and quick lookup."
             )
-
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Explanation models")
-                        .font(.title3.weight(.semibold))
-                    Text("Used for Summary, Explain, and selected-text lookup")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("OPTIONAL")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(PaperBridgeTheme.translationInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(PaperBridgeTheme.translationSoft, in: Capsule())
-            }
-
+            modelPrerequisite
             ForEach(RecommendedOllamaModel.assistantModels) { model in
                 modelCard(model)
             }
-
-            callout(
-                title: "Safe to skip",
-                detail: "If no separate explanation model is installed, PaperBridge automatically continues using your selected TranslateGemma model for summaries and explanations.",
-                icon: "forward.fill"
-            )
         }
     }
 
-    private var readyPage: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            pageHeading(
-                eyebrow: "SETUP SUMMARY",
-                title: requiredSetupReady ? "Your local reader is ready." : "PDF reading is ready. AI setup is incomplete.",
-                detail: "You can change models, update MinerU, or run this guide again at any time from PaperBridge > PaperBridge Getting Started."
-            )
-
-            SurfaceCard(isHighlighted: requiredSetupReady, accent: PaperBridgeTheme.success) {
-                VStack(alignment: .leading, spacing: 16) {
-                    readinessRow(
-                        title: "Ollama runtime",
-                        detail: viewModel.isOllamaReachable ? "Connected to the local API" : "Not connected; local AI actions will wait",
-                        isReady: viewModel.isOllamaReachable,
-                        isOptional: false
-                    )
-                    readinessRow(
-                        title: "Translation model",
-                        detail: selectedTranslationDescription,
-                        isReady: hasInstalledTranslationModel,
-                        isOptional: false
-                    )
-                    readinessRow(
-                        title: "MinerU parser",
-                        detail: viewModel.minerUStatus.isAvailable ? "Structured PDF parsing enabled" : "Not installed; PDFKit fallback is available, but MinerU is recommended",
-                        isReady: viewModel.minerUStatus.isAvailable,
-                        isOptional: true
-                    )
-                    readinessRow(
-                        title: "Explanation model",
-                        detail: selectedAssistantDescription,
-                        isReady: hasInstalledAssistantModel,
-                        isOptional: true
-                    )
-                }
-            }
-
-            callout(
-                title: "Nothing is locked in",
-                detail: "Open Settings > Local AI to download another model, and Settings > Models to assign a different model to each task.",
-                icon: "slider.horizontal.3"
-            )
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 12) {
-            if viewModel.isLocalSetupBusy {
-                Button("Continue in Background") { onFinish(false) }
-                    .help("Keep the download running and start reading. Return to Local AI settings for progress.")
-            }
-            if page != .ready && page != .minerU && page != .explanation {
-                Button("Skip setup") {
-                    onFinish(false)
-                }
-                .buttonStyle(.plain)
+    @ViewBuilder
+    private var modelPrerequisite: some View {
+        if !viewModel.isOllamaReachable {
+            Button("Go to Ollama to enable model downloads") { showPage(.ollama) }
+                .buttonStyle(.link)
+        } else if viewModel.isBusy || viewModel.isSelectionLookupBusy {
+            Text("Wait for the current paper task to finish before switching models.")
                 .foregroundStyle(.secondary)
-                .disabled(viewModel.isLocalSetupBusy)
-            }
-
-            Spacer()
-
-            if page != .welcome {
-                Button("Back") {
-                    movePage(by: -1)
-                }
-                .disabled(viewModel.isLocalSetupBusy)
-            }
-
-            Button {
-                if page == .ready {
-                    onFinish(true)
-                } else {
-                    movePage(by: 1)
-                }
-            } label: {
-                Label(
-                    page == .ready ? "Finish & Open PDF" : "Continue",
-                    systemImage: page == .ready ? "doc.badge.plus" : "arrow.right"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(viewModel.isLocalSetupBusy)
-            .keyboardShortcut(.defaultAction)
+        } else if viewModel.settings.aiProvider == .openAI {
+            Text("OpenAI is selected. To use these local models, choose Ollama in Settings → Models.")
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 16)
-        .background(PaperBridgeTheme.surface)
     }
 
     private func modelCard(_ model: RecommendedOllamaModel) -> some View {
@@ -548,7 +408,8 @@ struct OnboardingView: View {
             isInstalled: viewModel.isModelInstalled(model.id),
             isSelected: viewModel.isModelSelected(model),
             isDownloading: isDownloading,
-            isDisabled: !viewModel.isOllamaReachable || (viewModel.isLocalSetupBusy && !isDownloading),
+            isDisabled: !viewModel.isOllamaReachable || viewModel.isBusy || viewModel.isSelectionLookupBusy ||
+                (viewModel.isLocalSetupBusy && !isDownloading),
             progress: isDownloading ? viewModel.modelDownloadProgress : nil,
             status: viewModel.modelDownloadStatus,
             error: viewModel.lastModelDownloadID == model.id ? viewModel.modelDownloadError : nil,
@@ -557,101 +418,134 @@ struct OnboardingView: View {
         )
     }
 
-    private func pageHeading(eyebrow: String, title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(eyebrow)
-                .font(.caption.weight(.bold))
-                .tracking(1.4)
-                .foregroundStyle(PaperBridgeTheme.accent)
-            Text(title)
-                .font(.system(size: 34, weight: .semibold, design: .serif))
-                .foregroundStyle(PaperBridgeTheme.ink)
-            Text(detail)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func welcomeCard(number: String, title: String, detail: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(number)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(PaperBridgeTheme.accent)
-                Spacer()
-                Image(systemName: icon)
-                    .foregroundStyle(PaperBridgeTheme.translation)
-            }
-            Text(title)
-                .font(.headline)
-            Text(detail)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-        .background(PaperBridgeTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(PaperBridgeTheme.border))
-    }
-
-    private func callout(title: String, detail: String, icon: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(PaperBridgeTheme.accent)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.callout.weight(.semibold))
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .background(PaperBridgeTheme.accentSoft.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func readinessRow(title: String, detail: String, isReady: Bool, isOptional: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: isReady ? "checkmark.circle.fill" : (isOptional ? "minus.circle" : "exclamationmark.circle.fill"))
-                .foregroundStyle(isReady ? PaperBridgeTheme.success : (isOptional ? Color.secondary : Color.orange))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(title)
-                        .fontWeight(.semibold)
-                    if isOptional {
-                        Text("Optional")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+    private var readyPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            pageHeading(
+                title: "Local setup summary",
+                detail: "Select a row to review it. You can reopen this guide from PaperBridge → PaperBridge Getting Started."
+            )
+            SurfaceCard(contentPadding: 16) {
+                VStack(spacing: 4) {
+                    ForEach([Page.ollama, .translation, .minerU, .explanation]) { item in
+                        Button {
+                            showPage(item)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text(item.title).fontWeight(.medium)
+                                Spacer(minLength: 12)
+                                Text(summaryDetail(item))
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.trailing)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if item != .explanation { Divider() }
                     }
                 }
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+
+            Text("Current provider: \(viewModel.settings.aiProvider.displayName). Change the provider and individual models in Settings → Models.")
+                .foregroundStyle(PaperBridgeTheme.originalLabel)
+        }
+    }
+
+    private func summaryDetail(_ item: Page) -> String {
+        guard let status = stepStatus(item) else { return item.title }
+        switch item {
+        case .translation, .explanation:
+            let model = item == .translation ? viewModel.settings.translationModel : viewModel.settings.explainModel
+            if viewModel.isOllamaReachable, viewModel.isModelInstalled(model), !viewModel.isPullingModel {
+                return model
+            }
+        case .minerU:
+            if !viewModel.minerUStatus.isAvailable, !viewModel.isInstallingMinerU,
+               viewModel.settings.pdfExtractionMode != .minerUOnly, viewModel.minerUInstallError == nil {
+                return "Using built-in PDFKit"
+            }
+        default: break
+        }
+        return status.label
+    }
+
+    private func pageHeading(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 28, weight: .semibold, design: .serif))
+                .foregroundStyle(PaperBridgeTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(detail)
+                .font(.body)
+                .foregroundStyle(PaperBridgeTheme.originalLabel)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func setupProgress(_ progress: Double?, label: String) -> some View {
+        if let progress {
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .accessibilityLabel(label)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(label)
+        }
+    }
+
+    private func setupError(_ error: String) -> some View {
+        Label(error, systemImage: "exclamationmark.triangle")
+            .font(.callout)
+            .foregroundStyle(PaperBridgeTheme.translationInk)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Button(closeTitle) { onFinish(false) }
+                .keyboardShortcut(.cancelAction)
+                .help(viewModel.isLocalSetupBusy
+                      ? "Keep downloading while you read. Check progress in Settings → Local AI."
+                      : "Close this guide and go to the reader")
+            Spacer()
+            if page == .welcome {
+                Button("Set up local AI") { showPage(.ollama) }
+            } else {
+                Button("Back") {
+                    if let previous = Page(rawValue: page.rawValue - 1) { showPage(previous) }
+                }
+            }
+
+            if let next = Page(rawValue: page.rawValue + 1), page != .welcome {
+                Button("Open PDF…") { onFinish(true) }
+                    .disabled(viewModel.isBusy)
+                    .keyboardShortcut("o", modifiers: .command)
+                Button("Next") { showPage(next) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("Open PDF…") { onFinish(true) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.isBusy)
+                    .keyboardShortcut(.defaultAction)
             }
         }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .background(PaperBridgeTheme.surface)
     }
 
-    private func stepColor(for item: Page) -> Color {
-        if item.rawValue < page.rawValue { return PaperBridgeTheme.success }
-        if item == page { return PaperBridgeTheme.accent }
-        return .secondary
-    }
-
-    private func movePage(by offset: Int) {
-        let nextValue = min(max(page.rawValue + offset, 0), Page.allCases.count - 1)
-        guard let next = Page(rawValue: nextValue) else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
-            page = next
-        }
-    }
-
-    private var ollamaTitle: String {
-        if viewModel.isOllamaReachable { return "Ollama is ready" }
-        if viewModel.ollamaInstallation.isInstalled { return "Ollama is installed" }
-        return "Install the Ollama runtime"
+    private var closeTitle: String {
+        if viewModel.isLocalSetupBusy { return "Continue in background" }
+        return viewModel.loadedPaper == nil ? "Close guide" : "Return to reader"
     }
 
     private var physicalMemoryGB: Int {
@@ -659,39 +553,8 @@ struct OnboardingView: View {
     }
 
     private var suggestedTranslationModel: RecommendedOllamaModel {
-        if physicalMemoryGB >= 32 {
-            return RecommendedOllamaModel.translationModels[2]
-        }
-        if physicalMemoryGB >= 16 {
-            return RecommendedOllamaModel.translationModels[1]
-        }
+        if physicalMemoryGB >= 32 { return RecommendedOllamaModel.translationModels[2] }
+        if physicalMemoryGB >= 16 { return RecommendedOllamaModel.translationModels[1] }
         return RecommendedOllamaModel.translationModels[0]
-    }
-
-    private var hasInstalledTranslationModel: Bool {
-        viewModel.isModelInstalled(viewModel.settings.translationModel)
-    }
-
-    private var hasInstalledAssistantModel: Bool {
-        RecommendedOllamaModel.assistantModels.contains { viewModel.isModelInstalled($0.id) }
-    }
-
-    private var requiredSetupReady: Bool {
-        viewModel.isOllamaReachable && hasInstalledTranslationModel
-    }
-
-    private var selectedTranslationDescription: String {
-        if viewModel.isModelInstalled(viewModel.settings.translationModel) {
-            return viewModel.settings.translationModel
-        }
-        return "No downloaded translation model selected"
-    }
-
-    private var selectedAssistantDescription: String {
-        if viewModel.isModelInstalled(viewModel.settings.explainModel),
-           viewModel.settings.explainModel != viewModel.settings.translationModel {
-            return viewModel.settings.explainModel
-        }
-        return "Using the translation model; a separate explainer is not required"
     }
 }

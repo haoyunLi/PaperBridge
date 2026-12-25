@@ -17,7 +17,9 @@ enum TextProcessing {
         "literature cited",
         "reference list"
     ]
-    private static let majorSectionHeadings = [
+    private static let majorSectionHeadings: Set<String> = [
+        "摘要", "引言", "背景", "研究背景", "相关工作", "方法", "研究方法", "材料与方法",
+        "实验", "实验结果", "结果", "讨论", "局限性", "结论", "致谢", "附录",
         "abstract",
         "introduction",
         "background",
@@ -254,14 +256,19 @@ enum TextProcessing {
 
     static func detectedSectionTitle(in paragraph: String) -> String? {
         let formatted = formatLeadingSectionHeading(paragraph)
-        guard let firstLine = formatted
-            .components(separatedBy: .newlines)
-            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty }),
-            isLikelySectionHeading(firstLine) else {
-            return nil
+        // The leading-heading formatter has already trimmed the outer edges.
+        // Avoid allocating and trimming every line of a long body paragraph.
+        let firstLine: String
+        if let newline = formatted.rangeOfCharacter(from: .newlines) {
+            let label = String(formatted[..<newline.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            // Earlier imports synthesized a period between the label and its body.
+            // Normalize the outline only. Keep the stored text and quote offsets intact.
+            if label.hasSuffix("."), startsMajorSection(label) { return String(label.dropLast()) }
+            firstLine = label
+        } else {
+            firstLine = formatted
         }
-
+        guard firstLine.count <= 120, isLikelySectionHeading(firstLine) else { return nil }
         return firstLine
     }
 
@@ -950,8 +957,7 @@ enum TextProcessing {
 
             if let next,
                shouldPrefixNextParagraph(withSectionLabel: current, next: next) {
-                let label = current.hasSuffix(".") || current.hasSuffix(":") ? current : current + "."
-                merged.append(mergeParagraphs(label, next))
+                merged.append(mergeParagraphs(current, next))
                 index += 2
                 continue
             }
@@ -1300,12 +1306,15 @@ enum TextProcessing {
             .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
     }
 
+    private static let leadingHeadingRegex = try? NSRegularExpression(
+        pattern: #"^(?:(\d+(?:\.\d+)*)\s+)?(Abstract|Introduction|Background|Related Work|Methods?|Methodology|Materials and Methods|Experimental Setup|Experiments?|Evaluation|Results?|Discussion|Conclusions?|Appendix|Acknowledg(?:e)?ments)([.:])?\s+"#, options: [.caseInsensitive]
+    )
+
     private static func formatLeadingSectionHeading(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.contains("\n"), trimmed.count >= 30 else { return trimmed }
 
-        let pattern = #"^(?:(\d+(?:\.\d+)*)\s+)?(Abstract|Introduction|Background|Related Work|Methods?|Methodology|Materials and Methods|Experimental Setup|Experiments?|Evaluation|Results?|Discussion|Conclusions?|Appendix|Acknowledg(?:e)?ments)([.:])?\s+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        guard let regex = leadingHeadingRegex else {
             return trimmed
         }
 

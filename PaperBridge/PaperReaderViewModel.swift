@@ -8,18 +8,28 @@ final class PaperReaderViewModel: ObservableObject {
         didSet {
             guard settings != oldValue else { return }
             guard !isRestoringWorkspace else { return }
-            handleSettingsChange(from: oldValue)
-            if !isRestoringWorkspace {
-                workspaceStore.saveSettings(settings)
-                persistWorkspace()
+            // Cancellation and output restoration may also trigger saves. Publish
+            // one consistent snapshot only after archiving the old model succeeds.
+            isRestoringWorkspace = true
+            do {
+                try handleSettingsChange(from: oldValue)
+            } catch {
+                settings = oldValue
+                isRestoringWorkspace = false
+                presentError("Your model and saved results are unchanged. Check free space and folder permissions, then try switching again. " + error.localizedDescription)
+                return
             }
+            isRestoringWorkspace = false
+            workspaceStore.saveSettings(settings)
+            persistWorkspace()
         }
     }
     @Published var loadedPaper: PaperDocument? {
         didSet {
-            readingGuide = loadedPaper.map(ReadingGuideBuilder.build) ?? []
-            paperSections = loadedPaper.map(PaperReadingAnalysis.sections) ?? []
-            qualityIssues = loadedPaper.map(PaperReadingAnalysis.qualityIssues) ?? []
+            cachedReaderItems = nil
+            cachedPreview = nil
+            resourceIndex = ReaderResourceIndex(segments: loadedPaper?.markdownSegments ?? [])
+            refreshPaperAnalysis()
         }
     }
     @Published private(set) var readingGuide: [ReadingGuideEntry] = []
@@ -28,12 +38,20 @@ final class PaperReaderViewModel: ObservableObject {
     @Published var libraryEntries: [LibraryEntry] = []
     @Published var glossary: [SavedTerm] = []
     @Published var isLibraryPresented = false
+    @Published var libraryError: String?
     @Published var isGlossaryPresented = false
     @Published var isQuickLookupPresented = false
     @Published private(set) var translationQueue: [Int] = []
     @Published private(set) var isTranslatingParagraphs = false
+    @Published private(set) var translatingParagraphID: Int?
     private var translationRunID: UUID?
-    @Published var paragraphResults: [ParagraphResult] = []
+    @Published var paragraphResults: [ParagraphResult] = [] {
+        didSet {
+            cachedReaderItems = nil
+            cachedPreview = nil
+            if !readerSearchQuery.isEmpty { refreshReaderSearch(keepLastResults: isTranslatingParagraphs) }
+        }
+    }
     @Published var connectedTranslation: ConnectedTranslationResult?
     @Published var summaries: SummaryResult?
     @Published var explanationLanguage: ReaderLanguage = .english {
@@ -44,8 +62,10 @@ final class PaperReaderViewModel: ObservableObject {
                 restoreCachedExplanationIfAvailable(for: paper)
             }
             if let selection = activeTextSelection {
-                selectionExplanation = ""
-                restoreSelectionLookupCache(for: selection)
+                if let selectionRunID, selectionRunID == selectionExplanationRunID {
+                    cancelSelectionLookup()
+                }
+                restoreSelectionExplanation(for: selection)
             }
             persistWorkspace()
         }
@@ -60,11 +80,32 @@ final class PaperReaderViewModel: ObservableObject {
     @Published var workspaceMode: ReaderWorkspaceMode = .reader {
         didSet {
             guard workspaceMode != oldValue else { return }
+            if let selection = activeTextSelection, selection.scope.workspaceMode != workspaceMode {
+                clearTextSelection()
+                annotationNavigationRequest = nil
+            }
             persistWorkspace()
         }
     }
-    @Published var paragraphSearchText = ""
+    @Published var paragraphSearchText = "" {
+        didSet {
+            guard readerSearchQuery != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            readerSearchTargetID = nil
+            refreshReaderSearch()
+        }
+    }
+    @Published private var readerMatches: [ReaderFlowItem]?
+    @Published var readerSearchTargetID: Int?
+    private var readerSearchTask: Task<Void, Never>?
+    private var cachedReaderItems: [ReaderFlowItem]?
+    private(set) var resourceIndex = ReaderResourceIndex(segments: [])
     @Published var manualInputText = ""
+    @Published var isPastePresented = false
+
+    func showPasteSheet() {
+        guard !isBusy else { return }
+        isPastePresented = true
+    }
     @Published var selectedParagraphID: Int? {
         didSet {
             guard selectedParagraphID != oldValue else { return }
@@ -129,7 +170,12 @@ final class PaperReaderViewModel: ObservableObject {
             persistWorkspace()
         }
     }
-    @Published var activeTextSelection: ReaderTextSelection?
+    @Published var noteFocusRequest: UUID?
+    @Published var activeTextSelection: ReaderTextSelection? {
+        didSet {
+            if oldValue?.identity != activeTextSelection?.identity { noteFocusRequest = nil }
+        }
+    }
     @Published var selectionTranslation = ""
     @Published var selectionExplanation = ""
     @Published var selectionLookupStatus = ""
@@ -173,6 +219,7 @@ final class PaperReaderViewModel: ObservableObject {
     private var paragraphUndoStack: [ParagraphEditSnapshot] = []
     var selectionTask: Task<Void, Never>?
     var selectionRunID: UUID?
+    var selectionExplanationRunID: UUID?
 
     private var extractedPaperCache: [String: PaperDocument] = [:]
     private var chunkTranslationCache: [String: String] = [:]
@@ -206,10 +253,18 @@ final class PaperReaderViewModel: ObservableObject {
 
         guard let workspace = workspaceStore.loadLastWorkspace() else { return }
 
+        // Global settings can have changed after the most recent complete paper save.
+        // Keep its old outputs before the first autosave with the current provider.
+        let previousKey = outputVariantKey(for: workspace.paper, settings: workspace.settings)
+        if previousKey != outputVariantKey(for: workspace.paper, settings: settings), hasOutputs(workspace) {
+            do {
+                try workspaceStore.archiveBeforeReopening(workspace, key: previousKey)
+            } catch {
+                errorMessage = "Could not preserve the previous model's results. Check your storage and reopen the paper from the library. " + error.localizedDescription
+                return
+            }
+        }
         loadedPaper = workspace.paper
-        readingGuide = ReadingGuideBuilder.build(for: workspace.paper)
-        paperSections = PaperReadingAnalysis.sections(in: workspace.paper)
-        qualityIssues = PaperReadingAnalysis.qualityIssues(in: workspace.paper)
         readingPositions = workspace.readingPositions ?? [:]
         annotations = workspace.annotations
         bookmarkedParagraphIDs = workspace.bookmarkedParagraphIDs
@@ -230,6 +285,7 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     deinit {
+        readerSearchTask?.cancel()
         openAIModelRefreshTask?.cancel()
         noteSaveTask?.cancel()
         positionSaveTask?.cancel()
@@ -245,11 +301,11 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     var translatedCount: Int {
-        paragraphResults.filter { $0.status == .ok }.count
+        paragraphResults.lazy.filter { $0.status == .ok }.count
     }
 
     var failedCount: Int {
-        paragraphResults.filter { $0.status == .failed }.count
+        paragraphResults.lazy.filter { $0.status == .failed }.count
     }
 
     var canTranslate: Bool {
@@ -319,7 +375,8 @@ final class PaperReaderViewModel: ObservableObject {
             return canSummarize && summaries == nil
         case .fullTranslation:
             return canGenerateConnectedTranslation && (connectedTranslation == nil ||
-                (connectedTranslation?.failedBatchCount ?? 0) > 0
+                (connectedTranslation?.failedBatchCount ?? 0) > 0 ||
+                (loadedPaper?.hasStructuredMarkdown == true && connectedTranslation?.structuredBatchVersion == nil)
             )
         }
     }
@@ -328,31 +385,98 @@ final class PaperReaderViewModel: ObservableObject {
         paragraphResults.first(where: { $0.id == selectedParagraphID })
     }
 
-    var visibleParagraphResults: [ParagraphResult] {
-        let query = paragraphSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return paragraphResults }
+    var readerSearchQuery: String {
+        paragraphSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-        return paragraphResults.filter {
-            $0.original.localizedCaseInsensitiveContains(query) ||
-                $0.translation.localizedCaseInsensitiveContains(query)
+    var isFindingParagraphs: Bool {
+        !readerSearchQuery.isEmpty && readerMatches == nil && !paragraphResults.isEmpty
+    }
+
+    // Only a new query or a change to paragraph contents needs another scan.
+    // Keep the scan off the main actor, including when translations arrive mid-search.
+    private func refreshReaderSearch(keepLastResults: Bool = false) {
+        readerSearchTask?.cancel()
+        readerSearchTask = nil
+        // Keep the current list mounted while the next translation arrives.
+        if !keepLastResults && readerMatches != nil { readerMatches = nil }
+        let query = readerSearchQuery
+        guard !query.isEmpty, !paragraphResults.isEmpty else { return }
+
+        readerSearchTask = Task.detached(priority: .userInitiated) { [weak self, results = paragraphResults] in
+            var matches: [ReaderFlowItem] = []
+            for paragraph in results {
+                guard !Task.isCancelled else { return }
+                if paragraph.original.localizedCaseInsensitiveContains(query) ||
+                    (paragraph.status == .ok && paragraph.translation.localizedCaseInsensitiveContains(query)) {
+                    matches.append(.paragraph(paragraph))
+                }
+            }
+            await self?.finishReaderSearch(matches)
+        }
+    }
+
+    private func finishReaderSearch(_ matches: [ReaderFlowItem]) {
+        // Cancellation may have happened while waiting to get back onto the main actor.
+        guard !Task.isCancelled else { return }
+        readerMatches = matches
+        readerSearchTask = nil
+    }
+
+    var currentReaderMatch: (index: Int, paragraphID: Int)? {
+        guard let matches = readerMatches, !matches.isEmpty else { return nil }
+        let index = readerSearchTargetID.flatMap { id in
+            matches.firstIndex { item in
+                if case .paragraph(let result) = item { return result.id == id }
+                return false
+            }
+        } ?? 0
+        guard case .paragraph(let result) = matches[index] else { return nil }
+        return (index, result.id)
+    }
+
+    func moveReaderMatch(backward: Bool = false) {
+        guard let matches = readerMatches, let currentReaderMatch else { return }
+        let next = (currentReaderMatch.index + (backward ? matches.count - 1 : 1)) % matches.count
+        if case .paragraph(let result) = matches[next] { readerSearchTargetID = result.id }
+    }
+
+    func showReaderMatchInContext(_ paragraph: ParagraphResult) {
+        // Manual scrolling does not change the keyboard cursor. Record the clicked
+        // hit so Back restores that exact result, even for duplicate source text.
+        guard readerMatches?.contains(.paragraph(paragraph)) == true else { return }
+        let visibleMode = readerDisplayMode(for: paragraph)
+        readerSearchTargetID = paragraph.id
+        navigateToParagraph(paragraph.id)
+        // Record the old mode before revealing a hit on the hidden language side.
+        if displayMode != visibleMode { displayMode = visibleMode }
+    }
+
+    // Search both languages even in single-language mode. Reveal the hidden side
+    // only for matches that would otherwise be invisible, without changing the preference.
+    func readerDisplayMode(for paragraph: ParagraphResult) -> ReaderDisplayMode {
+        let query = readerSearchQuery
+        guard !query.isEmpty else { return displayMode }
+        switch displayMode {
+        case .sourceOnly where !paragraph.original.localizedCaseInsensitiveContains(query):
+            return .bilingual
+        case .translationOnly where paragraph.status != .ok || !paragraph.translation.localizedCaseInsensitiveContains(query):
+            return .bilingual
+        default:
+            return displayMode
         }
     }
 
     var visibleReaderItems: [ReaderFlowItem] {
-        let query = paragraphSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            return visibleParagraphResults.map(ReaderFlowItem.paragraph)
+        if !readerSearchQuery.isEmpty { return readerMatches ?? [] }
+        if let cachedReaderItems { return cachedReaderItems }
+        var items: [ReaderFlowItem] = []
+        if let segments = loadedPaper?.markdownSegments, !segments.isEmpty {
+            items = AcademicMarkdownProcessor.readerFlowItems(segments: segments, results: paragraphResults)
         }
-
-        guard let segments = loadedPaper?.markdownSegments, !segments.isEmpty else {
-            return paragraphResults.map(ReaderFlowItem.paragraph)
-        }
-
-        let items = AcademicMarkdownProcessor.readerFlowItems(
-            segments: segments,
-            results: paragraphResults
-        )
-        return items.isEmpty ? paragraphResults.map(ReaderFlowItem.paragraph) : items
+        if items.isEmpty { items = paragraphResults.map(ReaderFlowItem.paragraph) }
+        cachedReaderItems = items
+        return items
     }
 
     var defaultExportFilename: String {
@@ -363,17 +487,19 @@ final class PaperReaderViewModel: ObservableObject {
         return stem + "_bilingual.md"
     }
 
+    private var cachedPreview: (mode: ReaderDisplayMode, target: ReaderLanguage, text: String)?
+
     var previewMarkdown: String {
         guard let paper = loadedPaper else { return "" }
-        let segments = paper.markdownSegments
-        let translatedBody = paragraphResults.map { result in
-            result.status == .ok ? result.translation : result.original
-        }.joined(separator: "\n\n")
-        let bilingualBody = paragraphResults.map { result in
-            let translation = result.status == .ok ? result.translation : "[Translation unavailable]"
-            return result.original + "\n\n> **\(settings.targetLanguage.displayName) translation**\n> " + translation
-        }.joined(separator: "\n\n")
+        if let cachedPreview, cachedPreview.mode == displayMode,
+           cachedPreview.target == settings.targetLanguage { return cachedPreview.text }
+        let text = renderPreview(for: paper)
+        cachedPreview = (displayMode, settings.targetLanguage, text)
+        return text
+    }
 
+    private func renderPreview(for paper: PaperDocument) -> String {
+        let segments = paper.markdownSegments
         switch displayMode {
         case .sourceOnly:
             return paper.sourceMarkdown ?? paper.paragraphs.joined(separator: "\n\n")
@@ -384,6 +510,8 @@ final class PaperReaderViewModel: ObservableObject {
             ) {
                 return structuredTranslation
             }
+            let translatedBody = paragraphResults.map { $0.status == .ok ? $0.translation : $0.original }
+                .joined(separator: "\n\n")
             if paper.hasFacsimileMarkdown, let facsimile = paper.sourceMarkdown {
                 return facsimileTranslationMarkdown(
                     facsimile: facsimile,
@@ -399,6 +527,10 @@ final class PaperReaderViewModel: ObservableObject {
                     targetLanguage: settings.targetLanguage
                 )
             }
+            let bilingualBody = paragraphResults.map { result in
+                let translation = result.status == .ok ? result.translation : "[Translation unavailable]"
+                return result.original + "\n\n> **\(settings.targetLanguage.displayName) translation**\n> " + translation
+            }.joined(separator: "\n\n")
             if paper.hasFacsimileMarkdown, let facsimile = paper.sourceMarkdown {
                 return facsimileBilingualMarkdown(
                     facsimile: facsimile,
@@ -469,42 +601,37 @@ final class PaperReaderViewModel: ObservableObject {
         activeModelDownloadID != nil
     }
 
-    var documentSections: [DocumentSection] {
-        if let markdownSections = loadedPaper?.markdownSegments?.compactMap({ segment -> DocumentSection? in
-            guard segment.kind == .heading,
-                  let paragraphID = segment.paragraphID,
-                  let title = segment.analysisText,
-                  !title.isEmpty else { return nil }
-            return DocumentSection(paragraphID: paragraphID, title: title)
-        }), !markdownSections.isEmpty {
-            return markdownSections
-        }
+    private(set) var documentSections: [DocumentSection] = []
 
-        let detected = paragraphResults.compactMap { paragraph -> DocumentSection? in
-            guard let title = TextProcessing.detectedSectionTitle(in: paragraph.original) else {
-                return nil
-            }
-            return DocumentSection(paragraphID: paragraph.id, title: title)
+    private func refreshPaperAnalysis() {
+        guard let paper = loadedPaper else {
+            documentSections = []
+            paperSections = []
+            readingGuide = []
+            qualityIssues = []
+            return
         }
-
-        if !detected.isEmpty {
-            return detected
+        let headings = PaperReadingAnalysis.headings(in: paper)
+        paperSections = PaperReadingAnalysis.sections(in: paper, detected: headings)
+        readingGuide = ReadingGuideBuilder.build(for: paper, detected: headings)
+        qualityIssues = PaperReadingAnalysis.qualityIssues(in: paper, detected: headings)
+        let structured = Set((paper.markdownSegments ?? []).compactMap { segment in
+            segment.kind == .heading && !segment.isReference ? segment.paragraphID : nil
+        })
+        documentSections = headings.keys.sorted().compactMap { id in
+            guard structured.isEmpty || structured.contains(id),
+                  let title = headings[id], !title.isEmpty else { return nil }
+            return DocumentSection(paragraphID: id, title: title)
         }
-
-        guard let firstParagraphID = paragraphResults.first?.id else { return [] }
-        return [DocumentSection(paragraphID: firstParagraphID, title: "Beginning")]
+        if documentSections.isEmpty && !paper.paragraphs.isEmpty {
+            documentSections = [DocumentSection(paragraphID: 1, title: "Beginning")]
+        }
     }
 
     private struct ParagraphEditSnapshot {
-        let paper: PaperDocument
-        let results: [ParagraphResult]
+        let workspace: PersistedWorkspace
         let selectedIndex: Int?
         let mapping: ParagraphMutationMapping
-        let annotations: [PaperAnnotation]
-        let bookmarks: Set<Int>
-        let positions: [String: ReadingPosition]
-        let summaries: SummaryResult?
-        let connectedTranslation: ConnectedTranslationResult?
     }
 
     func showImporter() {
@@ -517,7 +644,15 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     func toggleInspector() {
+        isQuickLookupPresented = false
         isInspectorPresented.toggle()
+    }
+
+    func editSelectionNote() {
+        guard activeTextSelection != nil, pendingImport == nil else { return }
+        isQuickLookupPresented = false
+        noteFocusRequest = UUID()
+        isInspectorPresented = true
     }
 
     func performPrimaryWorkspaceAction() {
@@ -540,6 +675,8 @@ final class PaperReaderViewModel: ObservableObject {
             (revealSource && displayMode == .translationOnly) {
             recordReadingJump()
         }
+        if activeTextSelection != nil { clearTextSelection() }
+        annotationNavigationRequest = nil
         workspaceMode = .reader
         if revealSource && displayMode == .translationOnly { displayMode = .bilingual }
         paragraphSearchText = ""
@@ -571,6 +708,7 @@ final class PaperReaderViewModel: ObservableObject {
         activeTask?.cancel()
         activeTaskID = nil
         translationRunID = nil
+        translatingParagraphID = nil
         translationQueue = []
         isTranslatingParagraphs = false
         selectionTask?.cancel()
@@ -580,6 +718,7 @@ final class PaperReaderViewModel: ObservableObject {
 
         isRestoringWorkspace = true
         settings = AppSettings()
+        paragraphSearchText = ""
         loadedPaper = nil
         paragraphResults = []
         connectedTranslation = nil
@@ -593,6 +732,7 @@ final class PaperReaderViewModel: ObservableObject {
         selectionLookupError = nil
         annotations = []
         libraryEntries = []
+        libraryError = nil
         glossary = []
         isLibraryPresented = false
         isGlossaryPresented = false
@@ -611,6 +751,7 @@ final class PaperReaderViewModel: ObservableObject {
         isSelectionLookupBusy = false
         progressValue = 0
         manualInputText = ""
+        isPastePresented = false
         paragraphUndoStack.removeAll()
         canUndoParagraphEdit = false
         extractedPaperCache.removeAll()
@@ -726,6 +867,7 @@ final class PaperReaderViewModel: ObservableObject {
         activeTask?.cancel()
         activeTaskID = nil
         translationRunID = nil
+        translatingParagraphID = nil
         translationQueue = []
         isTranslatingParagraphs = false
         minerUService.cancelCurrentRun()
@@ -749,7 +891,8 @@ final class PaperReaderViewModel: ObservableObject {
 
     @discardableResult
     func handleDroppedFiles(_ urls: [URL]) -> Bool {
-        guard let pdfURL = urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) else {
+        guard !isBusy else { return false }
+        guard let pdfURL = urls.first(where: { $0.isFileURL && $0.pathExtension.lowercased() == "pdf" }) else {
             presentError(ReaderError.droppedFileMustBePDF.localizedDescription)
             return false
         }
@@ -785,10 +928,14 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     func loadTextInput() {
+        guard canLoadInputText else { return }
+        let submitted = manualInputText
+        isPastePresented = false
         startTask(initialStatus: "Preparing pasted text...") {
-            let paper = try await self.readTextInput(self.manualInputText)
+            let paper = try await self.readTextInput(submitted)
             try Task.checkCancellation()
-            self.applyLoadedPaper(paper)
+            guard self.applyLoadedPaper(paper) else { return }
+            if self.manualInputText == submitted { self.manualInputText = "" }
         }
     }
 
@@ -858,6 +1005,7 @@ final class PaperReaderViewModel: ObservableObject {
                 try Task.checkCancellation()
                 let id = self.translationQueue.removeFirst()
                 guard let index = workingResults.firstIndex(where: { $0.id == id }) else { continue }
+                self.translatingParagraphID = id
                 self.statusMessage = "Translating paragraph \(id) · \(completed + 1) of \(total) in this range"
                 let snapshot = try await self.translateParagraph(
                     workingResults[index],
@@ -912,7 +1060,8 @@ final class PaperReaderViewModel: ObservableObject {
             let settings = self.settings
             let cacheKey = self.connectedTranslationCacheKey(for: paper, settings: settings)
 
-            if let cached = self.connectedTranslationCache[cacheKey], cached.failedBatchCount == 0 {
+            if let cached = self.connectedTranslationCache[cacheKey], cached.failedBatchCount == 0,
+               !paper.hasStructuredMarkdown || cached.structuredBatchVersion == 1 {
                 self.connectedTranslation = cached
                 self.progressValue = 1
                 self.statusMessage = "Using the cached connected full translation."
@@ -921,64 +1070,98 @@ final class PaperReaderViewModel: ObservableObject {
             }
 
             if let segments = paper.markdownSegments, !segments.isEmpty {
-                if settings.sourceLanguage != settings.targetLanguage {
+                let sameLanguage = settings.sourceLanguage == settings.targetLanguage
+                if !sameLanguage {
                     try await self.ensureAIModelAvailable(
                         settings: settings,
                         model: settings.activeTranslationModel
                     )
                 }
 
-                var workingResults = self.paragraphResults.map(\.original) == paper.paragraphs
-                    ? self.paragraphResults
-                    : Self.makeParagraphResults(for: paper)
+                let batches = sameLanguage ? [] : await Task.detached(priority: .userInitiated) {
+                    AcademicMarkdownProcessor.connectedBatches(segments: segments)
+                }.value
+                try Task.checkCancellation()
+                let previous = self.connectedTranslation
+                var responses = previous?.completedBatchResponses ?? [:]
+                var translated: [Int: [String]] = [:]
+                var failedParagraphs = Set<Int>()
+                var failedCount = 0
+                let instructions = self.translationInstructions(settings: settings) + """
 
-                for index in workingResults.indices {
+                Translate this passage as one connected academic excerpt. Read the whole passage first.
+                Use consistent terminology and resolve references across paragraphs. Keep every
+                __PAPERBRIDGE_BREAK_N__ paragraph boundary exactly once, in order, on its own line.
+                """
+                for (index, batch) in batches.enumerated() {
                     try Task.checkCancellation()
-                    self.statusMessage = "Translating structured Markdown block \(index + 1) of \(workingResults.count)"
-
-                    if workingResults[index].status != .ok {
-                        let snapshot = try await self.translateParagraph(
-                            workingResults[index],
-                            settings: settings
-                        )
+                    self.statusMessage = "Translating connected passage \(index + 1) of \(batches.count)"
+                    let text = batch.text
+                    let key = Hashing.sha256("\(cacheKey)|structured-v1|\(index)|\(text)")
+                    do {
+                        let output: String
+                        if let saved = responses[key] ?? self.chunkTranslationCache[key] {
+                            output = saved
+                        } else {
+                            output = try await self.generateAI(
+                                settings: settings,
+                                model: settings.activeTranslationModel,
+                                prompt: PromptLibrary.markdownTranslationPrompt(
+                                    for: text, from: settings.sourceLanguage, to: settings.targetLanguage
+                                ),
+                                systemPrompt: instructions + self.terminologyPrompt(
+                                    for: text, from: settings.sourceLanguage, to: settings.targetLanguage
+                                )
+                            )
+                        }
                         try Task.checkCancellation()
-                        workingResults[index].translation = snapshot.translation
-                        workingResults[index].translationMarkdown = snapshot.translationMarkdown
-                        workingResults[index].status = snapshot.status
-                        workingResults[index].errorMessage = snapshot.errorMessage
-                        workingResults[index].chunkCount = snapshot.chunkCount
-                        self.paragraphResults = workingResults
-                        self.paperTranslationCache[self.translationCacheKey(for: paper, settings: settings)] = workingResults
-                        if index.isMultiple(of: 5) { self.persistWorkspace() }
+                        let restored = try batch.restore(output)
+                        for (part, translation) in zip(batch.parts, restored) {
+                            translated[part.paragraphID, default: []].append(translation)
+                        }
+                        responses[key] = output
+                        self.chunkTranslationCache[key] = output
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        try self.stopOnGlobalAIError(error, settings: settings)
+                        failedCount += 1
+                        failedParagraphs.formUnion(batch.parts.map(\.paragraphID))
+                        responses[key] = nil
+                        self.chunkTranslationCache[key] = nil
                     }
-                    self.progressValue = Double(index + 1) / Double(max(workingResults.count, 1))
+                    self.progressValue = Double(index + 1) / Double(batches.count)
                 }
-
-                let failures = workingResults.filter { $0.status == .failed }.count
-                let markdown = self.structuredTranslationMarkdown(
-                    for: paper,
-                    results: workingResults
-                ) ?? paper.sourceMarkdown ?? ""
+                try Task.checkCancellation()
+                guard self.loadedPaper?.checksum == paper.checksum,
+                      cacheKey == self.connectedTranslationCacheKey(for: paper, settings: self.settings) else {
+                    throw CancellationError()
+                }
+                if failedCount > 0, previous?.failedBatchCount == 0 {
+                    self.statusMessage = "Some passages could not be translated. Your previous full translation was kept."
+                    return
+                }
+                let markdown = AcademicMarkdownProcessor.connectedMarkdown(
+                    segments: segments, translatedParts: translated, failedParagraphs: failedParagraphs
+                )
                 let result = ConnectedTranslationResult(
                     sourceLanguage: settings.sourceLanguage,
                     targetLanguage: settings.targetLanguage,
-                    text: markdown,
-                    batchCount: workingResults.count,
-                    failedBatchCount: failures,
-                    isStructuredMarkdown: true
+                    text: sameLanguage ? paper.sourceMarkdown ?? markdown : markdown,
+                    batchCount: batches.count,
+                    failedBatchCount: failedCount,
+                    isStructuredMarkdown: true,
+                    structuredBatchVersion: 1,
+                    completedBatchResponses: failedCount > 0 ? responses : nil
                 )
-                self.paragraphResults = workingResults
-                self.paperTranslationCache[
-                    self.translationCacheKey(for: paper, settings: settings)
-                ] = workingResults
                 self.connectedTranslation = result
-                if failures == 0 {
-                    self.connectedTranslationCache[cacheKey] = result
-                }
+                self.connectedTranslationCache[cacheKey] = result
+                for key in responses.keys { self.chunkTranslationCache[key] = nil }
                 self.progressValue = 1
-                self.statusMessage = failures == 0
-                    ? "Structure-preserving full translation finished. Formulas, images, tables, and references were retained."
-                    : "Structure-preserving translation finished with \(failures) failed block(s); original blocks were retained in those positions."
+                self.statusMessage = failedCount == 0
+                    ? "Connected full translation finished. Reader translations are unchanged."
+                    : "Kept the original text for \(failedCount) failed passage(s). Generate again to retry those passages."
                 self.persistWorkspace()
                 return
             }
@@ -1030,6 +1213,10 @@ final class PaperReaderViewModel: ObservableObject {
             }
             try Task.checkCancellation()
 
+            guard self.loadedPaper?.checksum == paper.checksum,
+                  cacheKey == self.connectedTranslationCacheKey(for: paper, settings: self.settings) else {
+                throw CancellationError()
+            }
             let result: ConnectedTranslationResult
             if paper.hasFacsimileMarkdown, let facsimile = paper.sourceMarkdown {
                 result = ConnectedTranslationResult(
@@ -1041,20 +1228,19 @@ final class PaperReaderViewModel: ObservableObject {
                     ),
                     batchCount: translatedResult.batchCount,
                     failedBatchCount: translatedResult.failedBatchCount,
-                    isStructuredMarkdown: true
+                    isStructuredMarkdown: true,
+                    completedBatchResponses: translatedResult.completedBatchResponses
                 )
             } else {
                 result = translatedResult
             }
 
             self.connectedTranslation = result
-            if result.failedBatchCount == 0 {
-                self.connectedTranslationCache[cacheKey] = result
-            }
+            self.connectedTranslationCache[cacheKey] = result
             self.progressValue = 1
 
             if result.failedBatchCount > 0 {
-                self.statusMessage = "Connected translation finished with \(result.failedBatchCount) failed batch\(result.failedBatchCount == 1 ? "" : "es")."
+                self.statusMessage = "Kept the original text for \(result.failedBatchCount) failed passage(s). Generate again to retry those passages."
             } else {
                 self.statusMessage = "Connected full translation finished."
             }
@@ -1068,7 +1254,13 @@ final class PaperReaderViewModel: ObservableObject {
             return
         }
 
-        startTask(initialStatus: "Retrying paragraph \(paragraphID)...") {
+        let paragraph = paragraphResults[index]
+        guard paragraph.status != .ok else {
+            statusMessage = "Paragraph \(paragraphID) already has a saved translation."
+            return
+        }
+        let verb = paragraph.status == .failed ? "Retrying" : "Translating"
+        startTask(initialStatus: "\(verb) paragraph \(paragraphID)...", singleParagraph: paragraphID) {
             let settings = self.settings
             if settings.sourceLanguage != settings.targetLanguage {
                 try await self.ensureAIModelAvailable(
@@ -1077,16 +1269,23 @@ final class PaperReaderViewModel: ObservableObject {
                 )
             }
 
-            let snapshot = try await self.translateParagraph(
-                self.paragraphResults[index],
-                settings: settings
-            )
             try Task.checkCancellation()
-            self.paragraphResults[index].translation = snapshot.translation
-            self.paragraphResults[index].translationMarkdown = snapshot.translationMarkdown
-            self.paragraphResults[index].status = snapshot.status
-            self.paragraphResults[index].errorMessage = snapshot.errorMessage
-            self.paragraphResults[index].chunkCount = snapshot.chunkCount
+            let snapshot = try await self.translateParagraph(paragraph, settings: settings)
+            try Task.checkCancellation()
+            guard self.loadedPaper?.checksum == paper.checksum,
+                  self.paragraphResults.indices.contains(index), self.paragraphResults[index] == paragraph,
+                  self.translationCacheKey(for: paper, settings: self.settings) ==
+                    self.translationCacheKey(for: paper, settings: settings) else {
+                self.statusMessage = "The source or translation settings changed. Translate the paragraph again."
+                return
+            }
+            var translated = paragraph
+            translated.translation = snapshot.translation
+            translated.translationMarkdown = snapshot.translationMarkdown
+            translated.status = snapshot.status
+            translated.errorMessage = snapshot.errorMessage
+            translated.chunkCount = snapshot.chunkCount
+            self.paragraphResults[index] = translated
             self.paperTranslationCache[
                 self.translationCacheKey(for: paper, settings: settings)
             ] = self.paragraphResults
@@ -1095,7 +1294,7 @@ final class PaperReaderViewModel: ObservableObject {
             if snapshot.status == .ok {
                 self.statusMessage = "Paragraph \(paragraphID) translated successfully."
             } else {
-                self.statusMessage = "Paragraph \(paragraphID) still failed. Other paragraphs were not affected."
+                self.statusMessage = "Paragraph \(paragraphID) could not be translated. You can retry it separately."
             }
             self.persistWorkspace()
         }
@@ -1346,20 +1545,39 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     func undoParagraphEdit() {
-        guard !isBusy, let snapshot = paragraphUndoStack.popLast() else { return }
+        guard !isBusy, let edit = paragraphUndoStack.last else { return }
+        let snapshot = edit.workspace
+        let originalKey = outputVariantKey(for: snapshot.paper, settings: snapshot.settings)
+        if originalKey != outputVariantKey(for: snapshot.paper, settings: settings), hasOutputs(snapshot) {
+            do {
+                try workspaceStore.archiveBeforeReopening(snapshot, key: originalKey)
+            } catch {
+                presentError("The paragraph edit is still in place. Could not keep the previous model’s results. Check storage and retry Undo. " + error.localizedDescription)
+                return
+            }
+        }
+        paragraphUndoStack.removeLast()
         let savedAnnotations = Dictionary(uniqueKeysWithValues: snapshot.annotations.map { ($0.id, $0) })
         applyParagraphMutation(
             snapshot.paper.paragraphs,
-            mapping: ParagraphMutationMapping(oldRange: snapshot.mapping.newRange, replacementCount: snapshot.mapping.oldRange.count),
-            selectedIndex: snapshot.selectedIndex,
+            mapping: ParagraphMutationMapping(oldRange: edit.mapping.newRange, replacementCount: edit.mapping.oldRange.count),
+            selectedIndex: edit.selectedIndex,
             recordUndo: false,
             message: "Undid the last paragraph edit."
         )
         isRestoringWorkspace = true
         loadedPaper = snapshot.paper
-        for index in paragraphResults.indices where paragraphResults[index].status != .ok {
-            paragraphResults[index] = snapshot.results[index]
+        // A model or language can change between the edit and Undo. Restore
+        // each saved output under its own key and keep newer unchanged rows.
+        let currentRows = paragraphResults
+        seedOutputCaches(from: snapshot, for: snapshot.paper)
+        explanationText = ""
+        restoreCachedOutputsIfAvailable(for: snapshot.paper)
+        for index in currentRows.indices where currentRows[index].status == .ok &&
+            paragraphResults.indices.contains(index) && currentRows[index].original == paragraphResults[index].original {
+            paragraphResults[index] = currentRows[index]
         }
+        paperTranslationCache[translationCacheKey(for: snapshot.paper, settings: settings)] = paragraphResults
         // Keep notes added/edited after the structural edit, while restoring exact old anchors.
         annotations = annotations.map { current in
             guard var original = savedAnnotations[current.id] else { return current }
@@ -1367,10 +1585,8 @@ final class PaperReaderViewModel: ObservableObject {
             original.highlightColor = current.highlightColor
             return original
         }
-        bookmarkedParagraphIDs.formUnion(snapshot.bookmarks)
-        readingPositions = snapshot.positions
-        summaries = snapshot.summaries
-        connectedTranslation = snapshot.connectedTranslation
+        bookmarkedParagraphIDs.formUnion(snapshot.bookmarkedParagraphIDs)
+        readingPositions = snapshot.readingPositions ?? [:]
         isRestoringWorkspace = false
         persistWorkspace()
         canUndoParagraphEdit = !paragraphUndoStack.isEmpty
@@ -1462,9 +1678,7 @@ final class PaperReaderViewModel: ObservableObject {
                !connectedTranslation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 documents[
                     "paper_full_translation_\(self.settings.targetLanguage.translationCode).md"
-                ] = paper.hasStructuredMarkdown
-                    ? translationMarkdown
-                    : connectedTranslation.text
+                ] = connectedTranslation.text
             }
             let result = try self.markdownBundleExporter.export(
                 paperName: paper.name,
@@ -1493,7 +1707,8 @@ final class PaperReaderViewModel: ObservableObject {
         }
     }
 
-    private func startTask(initialStatus: String, operation: @escaping @MainActor () async throws -> Void) {
+    private func startTask(initialStatus: String, singleParagraph: Int? = nil,
+                           operation: @escaping @MainActor () async throws -> Void) {
         guard !isBusy else { return }
         let taskID = UUID()
         let importingFilename = pendingImport?.filename
@@ -1502,13 +1717,15 @@ final class PaperReaderViewModel: ObservableObject {
         isBusy = true
         statusMessage = initialStatus
         progressValue = 0
-        isProgressIndeterminate = pendingImport != nil
+        translatingParagraphID = singleParagraph
+        isProgressIndeterminate = pendingImport != nil || singleParagraph != nil
 
         activeTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.activeTaskID == taskID {
                     self.pendingImport = nil
+                    self.translatingParagraphID = nil
                     self.activeTask = nil
                     self.activeTaskID = nil
                 }
@@ -1542,14 +1759,53 @@ final class PaperReaderViewModel: ObservableObject {
         }
     }
 
-    func applyLoadedPaper(_ incomingPaper: PaperDocument) {
-        persistWorkspace()
-        noteEditingIdentity = nil
-        resetReadingHistory()
+    @discardableResult
+    func applyLoadedPaper(_ incomingPaper: PaperDocument, librarySnapshot: PersistedWorkspace? = nil) -> Bool {
+        if let current = loadedPaper {
+            noteSaveTask?.cancel()
+            noteSaveTask = nil
+            isNoteSavePending = false
+            workspaceSaveRequestID = UUID()
+            isWorkspaceSaving = false
+            do {
+                try workspaceStore.saveBeforeSwitch(workspaceSnapshot(for: current, settings: settings))
+                workspaceSaveError = nil
+            } catch {
+                workspaceSaveError = error.localizedDescription
+                statusMessage = "Could not switch papers. Retry the save or export your work first."
+                return false
+            }
+        }
         // The source checksum is a stable library identity, not permission to
         // overwrite a manually corrected revision when the same PDF is dropped again.
-        let saved = workspaceStore.loadWorkspace(checksum: incomingPaper.libraryStorageID)
+        let saved = librarySnapshot ?? workspaceStore.loadWorkspace(checksum: incomingPaper.libraryStorageID)
         let paper = saved?.paper ?? incomingPaper
+        var restoredSettings = settings
+        if let saved {
+            restoredSettings = saved.settings
+            restoredSettings.readingAppearance = settings.readingAppearance
+            // A saved paper must never silently select a cloud provider or paid model.
+            restoredSettings.aiProvider = settings.aiProvider
+            restoredSettings.openAITranslationModel = settings.openAITranslationModel
+            restoredSettings.openAISummaryModel = settings.openAISummaryModel
+            restoredSettings.openAIExplainModel = settings.openAIExplainModel
+            restoredSettings.openAIQuickLookupModel = settings.openAIQuickLookupModel
+
+            // The incoming workspace may be the only disk copy of this provider's outputs.
+            // Preserve it before the new provider's initial autosave replaces the file.
+            let savedKey = outputVariantKey(for: paper, settings: saved.settings)
+            if savedKey != outputVariantKey(for: paper, settings: restoredSettings), hasOutputs(saved) {
+                do {
+                    try workspaceStore.archiveBeforeReopening(saved, key: savedKey)
+                } catch {
+                    statusMessage = "Could not preserve the previous model's results. The paper was not reopened."
+                    if !isLibraryPresented { errorMessage = statusMessage + " " + error.localizedDescription }
+                    return false
+                }
+            }
+        }
+        noteEditingIdentity = nil
+        resetReadingHistory()
         isRestoringWorkspace = true
         defer {
             isRestoringWorkspace = false
@@ -1574,6 +1830,7 @@ final class PaperReaderViewModel: ObservableObject {
         readingPositions = [:]
         activeTextSelection = nil
         selectionTask?.cancel()
+        selectionRunID = nil
         isSelectionLookupBusy = false
         isQuickLookupPresented = false
         selectionTranslation = ""
@@ -1583,16 +1840,7 @@ final class PaperReaderViewModel: ObservableObject {
         progressValue = 0
 
         if let saved {
-            let appearance = settings.readingAppearance
-            let currentAI = settings
-            settings = saved.settings
-            settings.readingAppearance = appearance
-            // Opening an old paper must not silently select a cloud provider or a paid model.
-            settings.aiProvider = currentAI.aiProvider
-            settings.openAITranslationModel = currentAI.openAITranslationModel
-            settings.openAISummaryModel = currentAI.openAISummaryModel
-            settings.openAIExplainModel = currentAI.openAIExplainModel
-            settings.openAIQuickLookupModel = currentAI.openAIQuickLookupModel
+            settings = restoredSettings
             readingPositions = saved.readingPositions ?? [:]
             annotations = saved.annotations
             bookmarkedParagraphIDs = saved.bookmarkedParagraphIDs
@@ -1617,7 +1865,7 @@ final class PaperReaderViewModel: ObservableObject {
         restoreCachedOutputsIfAvailable(for: paper)
 
         let engine = paper.extractionEngine?.displayName ?? "local extraction"
-        var status = "Loaded \(paper.name) with \(paper.paragraphs.count) analysis paragraphs using \(engine)."
+        var status = "\(paper.paragraphs.count) paragraphs · \(engine)"
         if paper.excludedReferenceCount > 0 {
             status += " Kept \(paper.excludedReferenceCount) reference blocks in the document but excluded them from AI tasks."
         }
@@ -1625,6 +1873,7 @@ final class PaperReaderViewModel: ObservableObject {
             status += " Note: \(warning)"
         }
         statusMessage = status
+        return true
     }
 
     private func updateImportStatus(_ message: String, importID: UUID) {
@@ -1818,7 +2067,7 @@ final class PaperReaderViewModel: ObservableObject {
 
         if let sourceMarkdown = paragraph.sourceMarkdown {
             let payload = AcademicMarkdownProcessor.protectForTranslation(sourceMarkdown)
-            let chunks = TextProcessing.chunkParagraph(
+            let chunks = AcademicMarkdownProcessor.protectedChunks(
                 payload.text,
                 maxChars: settings.maxParagraphChars
             )
@@ -1965,6 +2214,8 @@ final class PaperReaderViewModel: ObservableObject {
             )
         }
 
+        let cacheKey = connectedTranslationCacheKey(for: paper, settings: settings)
+        var responses = connectedTranslation?.completedBatchResponses ?? [:]
         var translatedBatches: [String] = []
         var failedBatchCount = 0
 
@@ -1972,6 +2223,13 @@ final class PaperReaderViewModel: ObservableObject {
             try Task.checkCancellation()
             onStatusChange("Generating connected full translation \(index + 1) of \(effectiveBatches.count)")
 
+            let key = Hashing.sha256("\(cacheKey)|plain-v1|\(index)|\(batch)")
+            if let saved = responses[key] ?? chunkTranslationCache[key] {
+                translatedBatches.append(saved)
+                responses[key] = saved
+                onBatchFinished()
+                continue
+            }
             do {
                 let translation = try await self.generateAI(
                     settings: settings,
@@ -1984,25 +2242,30 @@ final class PaperReaderViewModel: ObservableObject {
                     systemPrompt: self.translationInstructions(settings: settings)
                         + self.terminologyPrompt(for: batch, from: settings.sourceLanguage, to: settings.targetLanguage)
                 )
+                try Task.checkCancellation()
                 translatedBatches.append(translation)
+                responses[key] = translation
+                chunkTranslationCache[key] = translation
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 try Task.checkCancellation()
                 try stopOnGlobalAIError(error, settings: settings)
                 failedBatchCount += 1
-                translatedBatches.append("[Connected translation failed for batch \(index + 1)] \(error.localizedDescription)")
+                translatedBatches.append("[Translation unavailable for passage \(index + 1). Original text follows.]\n\n" + batch)
             }
 
             onBatchFinished()
         }
 
+        for key in responses.keys { chunkTranslationCache[key] = nil }
         return ConnectedTranslationResult(
             sourceLanguage: settings.sourceLanguage,
             targetLanguage: settings.targetLanguage,
             text: translatedBatches.joined(separator: "\n\n"),
             batchCount: effectiveBatches.count,
-            failedBatchCount: failedBatchCount
+            failedBatchCount: failedBatchCount,
+            completedBatchResponses: failedBatchCount > 0 ? responses : nil
         )
     }
 
@@ -2087,7 +2350,8 @@ final class PaperReaderViewModel: ObservableObject {
         name: String,
         checksum: String
     ) throws -> PaperDocument {
-        let normalizedInput = text.replacingOccurrences(of: "\r", with: "\n")
+        let normalizedInput = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         let paragraphs: [String]
 
         if normalizedInput.contains("\n\n") {
@@ -2222,7 +2486,8 @@ final class PaperReaderViewModel: ObservableObject {
         isRestoringWorkspace = true
         defer {
             isRestoringWorkspace = false
-            persistWorkspace()
+            // Undo still needs to restore its original document ID and anchors.
+            if recordUndo { persistWorkspace() }
         }
 
         if recordUndo {
@@ -2231,9 +2496,8 @@ final class PaperReaderViewModel: ObservableObject {
             }
             paragraphUndoStack.append(
                 ParagraphEditSnapshot(
-                    paper: paper, results: paragraphResults, selectedIndex: oldSelectedIndex,
-                    mapping: mapping, annotations: annotations, bookmarks: bookmarkedParagraphIDs,
-                    positions: readingPositions, summaries: summaries, connectedTranslation: connectedTranslation
+                    workspace: workspaceSnapshot(for: paper, settings: settings),
+                    selectedIndex: oldSelectedIndex, mapping: mapping
                 )
             )
             if paragraphUndoStack.count > 20 {
@@ -2309,15 +2573,7 @@ final class PaperReaderViewModel: ObservableObject {
         statusMessage = message + " Re-run translation for changed paragraphs."
     }
 
-    private func handleSettingsChange(from oldSettings: AppSettings) {
-        if settings.aiProvider != oldSettings.aiProvider {
-            if isBusy { cancelCurrentTask() }
-            selectionTask?.cancel()
-            isSelectionLookupBusy = false
-            isOpenAIOptInConfirmed = false
-        }
-        guard let paper = loadedPaper else { return }
-
+    private func handleSettingsChange(from oldSettings: AppSettings) throws {
         let endpointChanged = settings.aiCacheNamespace != oldSettings.aiCacheNamespace
         let directionChanged =
             settings.sourceLanguage != oldSettings.sourceLanguage ||
@@ -2332,20 +2588,24 @@ final class PaperReaderViewModel: ObservableObject {
             directionChanged ||
             settings.activeTranslationModel != oldSettings.activeTranslationModel
 
-        if paragraphTranslationChanged || settings.activeSummaryModel != oldSettings.activeSummaryModel ||
-            settings.activeExplainModel != oldSettings.activeExplainModel {
+        let outputsChanged = paragraphTranslationChanged ||
+            settings.activeSummaryModel != oldSettings.activeSummaryModel ||
+            settings.activeExplainModel != oldSettings.activeExplainModel
+        if outputsChanged, let paper = loadedPaper {
             let snapshot = workspaceSnapshot(for: paper, settings: oldSettings)
-            if snapshot.paragraphResults.contains(where: { $0.status == .ok }) || snapshot.summaries != nil ||
-                snapshot.connectedTranslation != nil || !snapshot.explanationText.isEmpty {
+            if hasOutputs(snapshot) {
                 // Archive outputs under their original provider before the active workspace changes.
-                let variantKey = [translationCacheKey(for: paper, settings: oldSettings),
-                                  oldSettings.activeSummaryModel, oldSettings.activeExplainModel].joined(separator: "|")
-                workspaceStore.saveAIVariant(snapshot, key: variantKey)
+                let variantKey = outputVariantKey(for: paper, settings: oldSettings)
+                try workspaceStore.archiveBeforeReopening(snapshot, key: variantKey)
                 seedOutputCaches(from: snapshot, for: paper)
             }
         }
 
+        if outputsChanged && isBusy && pendingImport == nil { cancelCurrentTask() }
+        if settings.aiProvider != oldSettings.aiProvider { isOpenAIOptInConfirmed = false }
+        guard let paper = loadedPaper else { return }
         if paragraphTranslationChanged {
+            if activeTextSelection?.side == .translation { clearTextSelection() }
             paragraphResults = Self.makeParagraphResults(for: paper)
         }
 
@@ -2365,6 +2625,8 @@ final class PaperReaderViewModel: ObservableObject {
             directionChanged ||
             settings.activeQuickLookupModel != oldSettings.activeQuickLookupModel {
             selectionTask?.cancel()
+            selectionRunID = nil
+            selectionExplanationRunID = nil
             selectionTranslation = ""
             selectionExplanation = ""
             selectionLookupStatus = ""
@@ -2373,6 +2635,16 @@ final class PaperReaderViewModel: ObservableObject {
         }
 
         restoreCachedOutputsIfAvailable(for: paper)
+    }
+
+    private func hasOutputs(_ snapshot: PersistedWorkspace) -> Bool {
+        snapshot.paragraphResults.contains(where: { $0.status == .ok }) || snapshot.summaries != nil ||
+            snapshot.connectedTranslation != nil || !snapshot.explanationText.isEmpty
+    }
+
+    private func outputVariantKey(for paper: PaperDocument, settings: AppSettings) -> String {
+        [translationCacheKey(for: paper, settings: settings),
+         settings.activeSummaryModel, settings.activeExplainModel].joined(separator: "|")
     }
 
     private func translationCacheKey(for paper: PaperDocument, settings: AppSettings) -> String {
@@ -2412,8 +2684,11 @@ final class PaperReaderViewModel: ObservableObject {
         let saved = workspace.settings
         let key = translationCacheKey(for: paper, settings: saved)
         if let prior = paperTranslationCache[key] {
+            // Merge by paragraph identity. Equal text can legitimately occur at different positions.
+            let finished = Dictionary(prior.lazy.filter { $0.status == .ok }.map { ($0.id, $0) },
+                                      uniquingKeysWith: { first, _ in first })
             paperTranslationCache[key] = workspace.paragraphResults.map { result in
-                if result.status == .pending, let completed = prior.first(where: { $0.id == result.id && $0.original == result.original && $0.status == .ok }) {
+                if result.status == .pending, let completed = finished[result.id], completed.original == result.original {
                     return completed
                 }
                 return result
@@ -2615,6 +2890,8 @@ final class PaperReaderViewModel: ObservableObject {
     }
 
     func focusReaderSearch() {
+        guard loadedPaper != nil, pendingImport == nil else { return }
+        if workspaceMode != .reader { recordReadingJump() }
         workspaceMode = .reader
         searchFocusRequest = UUID()
     }

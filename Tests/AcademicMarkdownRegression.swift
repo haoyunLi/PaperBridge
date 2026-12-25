@@ -73,6 +73,60 @@ struct AcademicMarkdownRegression {
         )
         require(restored == protectedSource, "Protected Markdown did not round-trip exactly")
 
+        let nested = "See `https://example.com $A$`, <img src=\"https://example.com/x.png\"> and $x < y$."
+        let nestedPayload = AcademicMarkdownProcessor.protectForTranslation(nested)
+        let nestedRestored = try AcademicMarkdownProcessor.restoreProtectedTokens(in: nestedPayload.text, from: nestedPayload)
+        require(nestedRestored == nested, "Nested protection leaked temporary tokens")
+        let ordered = AcademicMarkdownProcessor.protectForTranslation("First $x$ then $y$.")
+        for broken in ["__PAPERBRIDGE_TOKEN_0002__ __PAPERBRIDGE_TOKEN_0001__",
+                       ordered.text + "__PAPERBRIDGE_TOKEN_0001__", ordered.text + "__PAPERBRIDGE_TOKEN_9999__"] {
+            require((try? AcademicMarkdownProcessor.restoreProtectedTokens(in: broken, from: ordered)) == nil,
+                    "Duplicated, reordered or invented formula token was accepted")
+        }
+        let batches = AcademicMarkdownProcessor.connectedBatches(segments: structured.segments)
+        require(batches.count == 1 && batches[0].parts.count == structured.paragraphs.count,
+                "Short structured paper was not sent as a connected passage")
+        let batch = batches[0]
+        let request = batch.text
+        require(!request.contains("images/setup.png") && !request.contains("E = mc") &&
+                !request.contains("Example Author") && !request.contains("Group | Score"),
+                "Protected content was sent for contextual translation")
+        let parts = try batch.restore(request.replacingOccurrences(of: "Methods", with: "方法"))
+        var byID: [Int: [String]] = [:]
+        for (part, value) in zip(batch.parts, parts) {
+            byID[part.paragraphID, default: []].append(value)
+        }
+        let connected = AcademicMarkdownProcessor.connectedMarkdown(
+            segments: structured.segments, translatedParts: byID, failedParagraphs: []
+        )
+        require(connected.contains("## 方法") && connected.contains("images/setup.png") &&
+                connected.contains("$E = mc^2$") && connected.contains("Example Author"),
+                "Connected paper failed to restore heading, figure, formula or bibliography")
+        let missingBreak = request.replacingOccurrences(of: "__PAPERBRIDGE_BREAK_1__", with: "")
+        require((try? batch.restore(missingBreak)) == nil, "Merged paragraphs were silently accepted")
+        let localMarkdown = "# Results\n\nWe measured $x$ in three trials.\n\nFigure 1. The same value increased."
+        let localSource = AcademicMarkdownProcessor.assignParagraphs(in: AcademicMarkdownProcessor.parse(localMarkdown))
+        let localBatch = AcademicMarkdownProcessor.connectedBatches(segments: localSource.segments)[0]
+        let localOutput = "# 结果\n\n在三个独立的试验中，我们测量了 __PAPERBRIDGE_TOKEN_0001__。\n\n图 1. 在所有试验中，该值均有所增加。"
+        let aligned = try localBatch.restore(localOutput)
+        require(aligned.count == 3 && aligned[1].contains("$x$"), "Aligned local-model response lost a formula")
+        let merged = localOutput.replacingOccurrences(of: "\n\n", with: "\n")
+        require((try? localBatch.restore(merged)) == nil, "Ambiguous local-model output was accepted")
+        let moved = "# 结果__PAPERBRIDGE_TOKEN_0001__\n\n试验。\n\n图 1."
+        require((try? localBatch.restore(moved)) == nil, "Formula moved across paragraphs")
+        let longBody = String(repeating: "Samples $x$ and $x$ remained stable. ", count: 250)
+        let longSource = AcademicMarkdownProcessor.assignParagraphs(in: AcademicMarkdownProcessor.parse(longBody))
+        let longBatches = AcademicMarkdownProcessor.connectedBatches(segments: longSource.segments)
+        let longParts = try longBatches.flatMap { try $0.restore($0.text) }
+        let longResult = AcademicMarkdownProcessor.connectedMarkdown(
+            segments: longSource.segments, translatedParts: [1: longParts], failedParagraphs: []
+        )
+        require(longBatches.count > 1 && longResult.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                longBody.trimmingCharacters(in: .whitespacesAndNewlines), "Long paragraph did not reassemble exactly")
+        let oldJSON = #"{"sourceLanguage":"english","targetLanguage":"simplifiedChinese","text":"legacy","batchCount":1,"failedBatchCount":0}"#
+        let legacy = try JSONDecoder().decode(ConnectedTranslationResult.self, from: Data(oldJSON.utf8))
+        require(legacy.text == "legacy" && legacy.structuredBatchVersion == nil, "Legacy translation did not decode")
+
         let results = structured.paragraphs.enumerated().map { index, paragraph in
             let paragraphID = index + 1
             let segment = structured.segments.first(where: { $0.paragraphID == paragraphID })
