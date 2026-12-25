@@ -10,7 +10,11 @@ echo "99ea673f5e4fd3e9714f35484af5d6345abb19c1ab0272a4939d76fa1e0265f1  $image" 
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
 trap 'hdiutil detach "$mount" || true' EXIT
 xcrun swiftc -parse-as-library "$(dirname "$0")/Observe.swift" -o "$work/observe"
-"$work/observe" "$mount/PaperBridge.app" "$work/menu.json"
+# Install a private copy just as a user would. Do not launch off a read-only disk image.
+ditto "$mount/PaperBridge.app" "$work/PaperBridge.app"
+lipo -archs "$work/PaperBridge.app/Contents/MacOS/PaperBridge"
+codesign --verify --deep --strict --verbose=2 "$work/PaperBridge.app"
+"$work/observe" "$work/PaperBridge.app" "$work/menu.json"
 python3 - "$work/menu.json" "$1" <<'PY'
 import json
 import sys

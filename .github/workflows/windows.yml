@@ -19,8 +19,8 @@ on:
 
 jobs:
   mac-reference:
-    # Exercise the native WebKit preview and the public universal app on Apple silicon.
-    runs-on: macos-26
+    # Exercise the native WebKit preview and the Intel slice of the universal release.
+    runs-on: macos-26-intel
     permissions:
       contents: read
     steps:
