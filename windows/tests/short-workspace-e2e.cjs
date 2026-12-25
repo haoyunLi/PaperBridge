@@ -263,7 +263,9 @@ async function run() {
       current = await state(); metrics.push({ label: `restored-${height}`, ...current });
       assert.equal(current.inspector.position, 'static');
       assert.equal(current.inspectorBody.display, 'grid');
-      assert.ok(current.inspector.top >= current.main.bottom - 1 && current.main.height > 0, JSON.stringify(current));
+      assert.ok(current.inspector.top >= current.main.bottom - 1 && current.main.height >= 140, JSON.stringify(current));
+      assert.ok(current.inspectorBody.height >= 96, 'The note editor must remain usable with the drawer open');
+      assert.ok(current.pageOverflow <= 1 && current.toolbar.overflow <= 1, JSON.stringify(current));
       assert.equal(await page.locator('.title-row h1').getAttribute('title'), title);
       await screenshot(`restored-drawer-${height}.png`);
     }

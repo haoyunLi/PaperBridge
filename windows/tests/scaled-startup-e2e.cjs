@@ -56,6 +56,25 @@ async function run() {
     await page.getByRole('button', { name: 'Next page', exact: true }).click();
     await page.getByText('Exact original PDF · page 2 of 4', { exact: true }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    const readingArea = () => page.evaluate(() => {
+      const host = document.querySelector('.main-scroll');
+      const pdf = host.querySelector('.pdf-continuous');
+      return { height: innerHeight, width: innerWidth, outerScroll: host.scrollHeight - host.clientHeight,
+        pdfHeight: pdf.clientHeight, inspectorVisible: Boolean(document.querySelector('#research-inspector')?.getClientRects().length) };
+    });
+    const area = await readingArea();
+    if (area.height >= 500 && area.width >= 930) {
+      assert.ok(area.outerScroll <= 1, 'Only the PDF should scroll. ' + JSON.stringify(area));
+      if (area.height <= 560 && area.width < 1400) {
+        assert.equal(area.inspectorVisible, false);
+        assert.ok(area.pdfHeight >= 230, JSON.stringify(area));
+        await page.getByRole('button', { name: 'Show Research Inspector', exact: true }).click();
+        const open = await readingArea();
+        assert.ok(open.inspectorVisible && open.pdfHeight >= 100 && open.outerScroll <= 1, JSON.stringify(open));
+        await page.getByRole('button', { name: 'Close inspector drawer', exact: true }).click();
+      }
+    }
+    console.log(JSON.stringify({ readingArea: area }));
     await page.screenshot({ path: path.join(dir, 'original-pdf.png') });
     await app.close(); app = await launch(); page = await app.firstWindow();
     await titleAfterRestart();

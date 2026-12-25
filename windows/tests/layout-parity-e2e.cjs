@@ -181,12 +181,12 @@ async function run() {
     });
     metrics.push({ phase, kind: 'title-area', ...m });
     const short = m.viewport.height <= 600, horizontal = m.viewport.width <= 800 ? '12px' : '22px';
-    assert.deepEqual(m.padding, [short ? '12px' : '20px', horizontal, short ? '12px' : '16px', horizontal]);
+    assert.deepEqual(m.padding, [short ? '8px' : '20px', horizontal, short ? '8px' : '16px', horizontal]);
     assert.equal(m.row.minHeight, short ? '56px' : '64px');
     assert.ok(m.row.height >= (short ? 56 : 64));
     assert.equal(m.title.text, paper.name); assert.equal(m.title.tooltip, paper.name, 'the complete long title remains available');
     assert.equal(m.title.clamp, '2'); assert.equal(m.title.whiteSpace, 'normal');
-    assert.equal(m.title.marginBottom, short ? '6px' : '8px'); assert.equal(m.toolsMargin, short ? '12px' : '16px');
+    assert.equal(m.title.marginBottom, short ? '4px' : '8px'); assert.equal(m.toolsMargin, short ? '8px' : '16px');
     near(m.title.line, m.title.font * 1.25, 'title line height');
     near(m.metadata.line, m.metadata.font * 1.5, 'metadata line height');
     assert.ok(m.title.height >= m.title.line - 1 && m.title.height <= m.title.line * 2 + 1, 'long title occupies at most two full lines');
@@ -331,7 +331,7 @@ async function run() {
       const row = host.querySelector('.saved-annotations .annotation-row:last-child'), box = row.getBoundingClientRect(), bounds = host.getBoundingClientRect();
       return { scroll: host.scrollTop, bottom: box.bottom, top: box.top, hostTop: bounds.top, hostBottom: bounds.top + host.clientHeight };
     });
-    assert.ok(m.scroll > 0 && m.top >= m.hostTop - 1 && m.bottom <= m.hostBottom + 1, 'the final saved annotation is reachable through its outer scroller');
+    assert.ok(m.scroll > 0 && m.top >= m.hostTop - 1 && m.bottom <= m.hostBottom + 1, 'the final saved annotation is reachable through its outer scroller ' + JSON.stringify(m));
   };
   try {
     stage('default Reader geometry and wrapped status');

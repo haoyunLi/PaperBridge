@@ -1546,7 +1546,10 @@ function App() {
   const [noteFocusRequest, setNoteFocusRequest] = useState(null);
   const [termDraft, setTermDraft] = useState('');
   const [quickTermOpen, setQuickTermOpen] = useState(false);
-  const [inspector, setInspector] = useState(() => !window.matchMedia('(max-height: 480px)').matches);
+  // New papers should leave space to read on small, high-DPI screens.
+  // An existing paper's explicit inspector preference is restored on load.
+  const [inspector, setInspector] = useState(() =>
+    !window.matchMedia('(max-height: 480px), (max-width: 1399px) and (max-height: 560px)').matches);
   const [compactInspector, setCompactInspector] = useState(() => window.matchMedia('(max-width: 1399px)').matches);
   const [sidebar, setSidebar] = useState(() => !window.matchMedia('(max-width: 800px)').matches);
   const [documentDetailsExpanded, setDocumentDetailsExpanded] = useState(false);

@@ -74,6 +74,51 @@
   .app, .app.no-inspector, .app.no-sidebar, .app.no-sidebar.no-inspector, .app.focus { grid-template-columns: minmax(0, 1fr); }
   .workspace, .app.no-sidebar .workspace { grid-column: 1; }
 }
+/* Fit Original to the reading area left by the actual title, notices and
+   inspector. A viewport-height estimate created two nested scrollbars. */
+.workspace .main-scroll:has(> .pdf-panel > .pdf-continuous) {
+  display: flex;
+  flex-direction: column;
+  padding-block: 8px;
+}
+.main-scroll > .pdf-panel:has(> .pdf-continuous) {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.main-scroll > .pdf-panel > .pdf-continuous {
+  height: auto;
+  flex: 1 0 100px;
+  min-height: 100px;
+}
+
+@media (min-height: 481px) and (max-height: 600px) {
+  .workspace > .header { padding-block: 8px; }
+  .title-row h1 { margin-bottom: 4px; }
+  .header > .header-tools { margin-top: 8px; }
+  .workspace-status-rail { padding-top: 3px; }
+  .workspace-status-rail > .save-status:not(.error) { margin-bottom: 3px; }
+  .workspace > .reader-top { padding-block: 6px; }
+  .inspector.inspector-drawer { height: clamp(144px, 35vh - 30px, 180px); }
+  .inspector-drawer > .inspector-title { padding: 4px 12px; }
+  .inspector-drawer .inspector-title h2 { font-size: 16px; }
+  .inspector-drawer .inspector-title small { display: none; }
+  .inspector-drawer .inspector-scroll { padding: 9px 12px; }
+  .inspector-drawer .saved-annotations { margin: 6px 12px; padding-bottom: 8px; }
+}
+
+@media (min-height: 481px) and (max-height: 760px) {
+  .main-scroll:has(> .pdf-panel) > .workspace-status {
+    padding: 4px 10px;
+    margin-block: 0 4px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .main-scroll > .pdf-panel > .pdf-toolbar { margin-bottom: 6px; padding-block: 3px; }
+}
+
 /* Very narrow Windows client areas can result from high display scaling. */
 @media (max-width: 420px) {
   .header > .title-row { flex-wrap: wrap; row-gap: 4px; }

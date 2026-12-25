@@ -37,6 +37,10 @@
 
 [旧 PDF 的六组 Mac 对照与冲突样例](tests/pdf-legacy-notes-e2e.cjs) · [标注编辑](tests/note-annotations.test.cjs) · [两种导出](tests/analysis-annotations.test.cjs)
 
+### 高缩放和小窗口
+
+窗口较矮且检查器位于底部时，新文档优先显示正文。已保存的检查器开关仍随文档恢复。原 PDF 按标题、工具栏和提示占用后的剩余空间排版，避免翻页时出现内外两条滚动条。长标题最多显示两行，悬停可看全名。见[显示缩放](tests/scaled-startup-e2e.cjs)、[短窗口与笔记](tests/short-workspace-e2e.cjs)和[双屏检查](tests/multi-display-e2e.cjs)。
+
 ## 快捷键与更新
 
 | 用户操作 | Windows 行为 | 检查入口 |
