@@ -116,3 +116,25 @@ test('flush waits for an immediately queued newer save and preserves its failure
     await flushing;
   }
 });
+
+test('an archive write failure retries the recovered settings and ignores failures from superseded revisions', async () => {
+  const { createPaperSaveQueue } = await queueModule;
+  const attempts = [], recovered = [];
+  const queue = createPaperSaveQueue({
+    async save(paper) {
+      attempts.push(paper.provider);
+      if (paper.provider !== 'ollama') throw new Error('simulated archive lock');
+    },
+    recoverFailedWrite(paper, error) {
+      recovered.push(paper.provider);
+      return { paper: { ...paper, provider: 'ollama' }, error: new Error('Restored. ' + error.message) };
+    }
+  });
+  queue.schedule({ provider: 'obsolete' });
+  queue.schedule({ provider: 'openai' });
+  assert.equal(await queue.flush(), false);
+  assert.match(queue.state().error.message, /Restored.*archive lock/);
+  assert.deepEqual(recovered, ['openai']);
+  assert.equal(await queue.retry(), true);
+  assert.deepEqual(attempts, ['obsolete', 'openai', 'ollama']);
+});

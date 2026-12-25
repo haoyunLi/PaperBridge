@@ -2,6 +2,7 @@ import { anchorText } from './academicMarkdown.mjs';
 import { remapSummaryEvidence } from './paper.mjs';
 import { firstSelectableParagraphID, isSelectableParagraphID, resolveSelectedParagraphID } from './paragraphSelection.mjs';
 import { normalizeSearchOrigin } from './readingHistory.mjs';
+import { alignEditOutputs, editOutputSnapshot } from './outputCache.mjs';
 
 const blockFields = ['bookmark', 'notes', 'highlights', 'translationHighlights'];
 const draftFields = ['connectedTranslation', 'connectedBlocks', 'connectedBatchVersion', 'connectedLanguage', 'connectedLanguageConflict', 'connectedShared'];
@@ -58,11 +59,12 @@ function changedFields(before, after, fields) {
 
 // Structural edits also remember their original summary so undo can restore
 // citations, provided the user has not replaced the summary since the edit.
-export function createUndoEntry(before, after, range) {
+export function createUndoEntry(before, after, range, settings = before?.taskSettings) {
   if (!before || !after || before.id !== after.id || before.sourceMode !== after.sourceMode) return null;
   const base = { paperId: before.id, sourceMode: before.sourceMode };
   if (!sameSources(before.blocks, after.blocks)) {
     return { ...base, type: 'structure', beforeBlocks: clone(before.blocks), afterBlocks: clone(after.blocks), range,
+      beforeOutputs: editOutputSnapshot(before, settings),
       beforeSummary: clone(before.summary), afterSummary: clone(after.summary),
       // Draft generation replaces its text and batches. Holding these values
       // lets undo recognize the same draft without copying it for every edit.
@@ -275,7 +277,7 @@ function restoreStructuralAnnotations(restored, current, after) {
   return restored;
 }
 
-export function applyUndoEntry(current, entry) {
+export function applyUndoEntry(current, entry, settings = current?.taskSettings) {
   if (!current || !entry || current.id !== entry.paperId || current.sourceMode !== entry.sourceMode) return current;
   if (entry.type === 'annotations' || entry.type === 'bookmark') {
     const byId = new Map(entry.blocks.map(block => [block.id, block]));
@@ -286,6 +288,7 @@ export function applyUndoEntry(current, entry) {
   }
   if (entry.type !== 'structure' || !sameSources(current.blocks, entry.afterBlocks)) return current;
   const { start, beforeEnd, afterEnd } = entry.range || changedRange(entry.beforeBlocks, entry.afterBlocks);
+  ({ current, entry } = alignEditOutputs(current, entry, settings, { start, beforeEnd, afterEnd }, restoreStructuralAnnotations));
   const restored = restoreStructuralAnnotations(clone(entry.beforeBlocks.slice(start, beforeEnd)), current.blocks.slice(start, afterEnd), entry.afterBlocks.slice(start, afterEnd));
   const blocks = [...current.blocks.slice(0, start), ...restored, ...current.blocks.slice(afterEnd)]
     .map((block, index) => ({ ...block, id: entry.beforeBlocks[index].id }));
@@ -302,7 +305,9 @@ export function applyUndoEntry(current, entry) {
     ...(summary !== undefined && { summary }),
     ...(current.connectedTranslation ? {
       connectedStale: entry.beforeDraftStale || !entry.beforeDraft || draftFields.some(field =>
-        current[field] !== entry.beforeDraft[field] && !equal(current[field], entry.beforeDraft[field]))
+        field === 'connectedLanguageConflict' || field === 'connectedShared'
+          ? Boolean(current[field]) !== Boolean(entry.beforeDraft[field])
+          : current[field] !== entry.beforeDraft[field] && !equal(current[field], entry.beforeDraft[field]))
     } : {}),
     ...((position !== undefined || Object.hasOwn(current, 'position')) && { position }) };
 }

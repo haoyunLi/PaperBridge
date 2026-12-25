@@ -8,7 +8,7 @@ const { archiveRecord } = require('./archive-cleanup.cjs');
 const managed = [
   ['', /^pending-archived-pdfs\.json$/, 'file'],
   ['papers', /^[a-f0-9]{64}\.json(?:\.backup)?(?:\.\d+\.tmp)?$/, 'file'],
-  ['', /^(?:settings|glossary|updates|last-paper|library-index)\.json(?:\.backup)?(?:\.\d+\.tmp)?$/, 'file'],
+  ['', /^(?:settings|glossary|updates|last-paper|last-workspace|library-index)\.json(?:\.backup)?(?:\.\d+\.tmp)?$/, 'file'],
   ['mineru-results', /^[a-f0-9]{16}$/, 'directory'],
   ['mineru', /^[a-f0-9]{64}$/, 'directory'],
   ['', /^pdf-page-cache$/, 'directory']

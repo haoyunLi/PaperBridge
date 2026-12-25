@@ -72,18 +72,63 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Models', exact: true }).click();
     const provider = page.getByLabel('AI provider');
+    await app.evaluate(({ ipcMain }) => {
+      const save = ipcMain._invokeHandlers.get('paper:save');
+      if (!save) throw new Error('Missing production paper:save handler');
+      globalThis.__resumeArchiveBlocked = false;
+      ipcMain.removeHandler('paper:save');
+      ipcMain.handle('paper:save', (event, paper) => {
+        if (paper.taskSettings?.aiProvider === 'openai') globalThis.__resumeArchiveBlocked = true;
+        if (globalThis.__resumeArchiveBlocked) {
+          throw new Error('Simulated full disk while archiving a model');
+        }
+        return save(event, paper);
+      });
+    });
     await provider.selectOption('openai');
+    await page.locator('.save-status.error').filter({ hasText: 'Restored your earlier model' }).waitFor({ timeout: 5000 });
+    assert.equal(await provider.inputValue(), 'ollama');
+    assert.deepEqual(await done().allInnerTexts(), expected);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).taskSettings.aiProvider, 'ollama');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click({ timeout: 5000 });
+    await page.locator('.save-status.error').waitFor({ timeout: 5000 });
+    await app.evaluate(() => { globalThis.__resumeArchiveBlocked = false; });
+    // Restoring the Reader viewport can itself schedule a save on dialog close.
+    // A successful autosave can remove Retry while it is gaining focus.
+    await page.waitForFunction(() => {
+      const badge = document.querySelector('.save-status');
+      if (badge?.classList.contains('saved')) return true;
+      const retry = badge?.querySelector('button');
+      if (retry?.textContent !== 'Retry save' || retry.disabled) return false;
+      retry.click();
+      return true;
+    }, undefined, { timeout: 5000 });
+    await page.locator('.save-status.saved').waitFor({ timeout: 5000 });
+    const recovered = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(recovered.taskSettings.aiProvider, 'ollama');
+    assert.deepEqual(recovered.blocks.map(row => row.translation), expected);
+    await app.close(); app = null;
+    page = await launch();
+    assert.deepEqual(await done().allInnerTexts(), expected);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Models', exact: true }).click();
+    const retryProvider = page.getByLabel('AI provider');
+    assert.equal(await retryProvider.inputValue(), 'ollama');
+    await retryProvider.selectOption('openai');
     await page.waitForFunction(() => !document.querySelector('.translation-text.done'));
-    await provider.selectOption('ollama');
+    await retryProvider.selectOption('ollama');
     await page.waitForFunction(() => document.querySelectorAll('.translation-text.done').length === 105);
     assert.deepEqual(await done().allInnerTexts(), expected);
     await app.close(); app = null;
     page = await launch();
     assert.deepEqual(await done().allInnerTexts(), expected);
     assert.deepEqual(calls, ids, 'Reopening a complete paper and restoring the local provider must not cost another request');
-    console.log(JSON.stringify({ initial: 30, total: 105, calls: calls.length, reopened: 2, providerRoundTrip: true }));
+    console.log(JSON.stringify({ initial: 30, total: 105, calls: calls.length, reopened: 3, failedSwitchRestored: true, providerRoundTrip: true }));
   } finally {
-    try { await app?.close(); } finally { server.close(); }
+    try {
+      await app?.evaluate(() => { globalThis.__resumeArchiveBlocked = false; }).catch(() => {});
+      await app?.close();
+    } finally { server.close(); }
   }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -255,7 +255,11 @@ async function run() {
     assert.ok(oldOffset > 1000);
     await page.getByRole('textbox', { name: 'Search original or translation', exact: true }).fill('Old PDF');
     await waitFor(() => paperFile(pdfId).position.readerSearchOrigin?.block === 12, 'old search origin saved');
-    assert.equal((await viewport()).block, 12, 'the matching search keeps the deep old viewport before parsing');
+    // Mac 1.11 opens the first match, independently of the unfiltered origin
+    // (12) and of the last paragraph chosen for explanation (2).
+    await waitFor(async () => (await viewport()).block === 1, 'the first filtered result is in view');
+    assert.equal(await page.locator('.reader-list [aria-current=true]').getAttribute('id'), 'block-1');
+    assert.equal(paperFile(pdfId).position.readerSearchOrigin.block, 12);
     const preservedPdfBlocks = structuredClone(paperFile(pdfId).blocks);
     assert.ok(preservedPdfBlocks.every(block => block.status === 'pending' && !block.translation && !block.bookmark &&
       !block.notes?.length && !block.highlights?.length && !block.translationHighlights?.length));

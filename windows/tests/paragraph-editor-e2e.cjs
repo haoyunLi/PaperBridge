@@ -331,6 +331,61 @@ async function run() {
     assert.deepEqual(readPaper().blocks[1].notes, baseline[1].notes);
     assert.equal(readPaper().blocks[2].translation, '编辑后生成且应保留的新译文。');
 
+    const changeTarget = async language => {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('tab', { name: 'Reading', exact: true }).click();
+      await page.getByLabel('Target language').selectOption(language);
+      await page.locator('.modal-head .icon-button').click();
+      await waitFor(() => readPaper().taskSettings?.targetLanguage === language, 'saved target ' + language);
+    };
+    await openEditor();
+    await source().fill('First sentence.\n\nSecond sentence.');
+    await save().click();
+    await waitFor(() => readPaper().blocks.length === 4, 'second split');
+    await changeTarget('French');
+    const undo = page.getByRole('button', { name: 'Undo last change', exact: true });
+    await waitFor(async () => app.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu().getMenuItemById('command:undoParagraph')?.enabled === true), 'undo remains available after language change');
+    // Reject the first attempt to save the old translation under the pre-edit
+    // source. A failed archive must leave both the split and its undo available.
+    await app.evaluate(({ ipcMain }, original) => {
+      const save = ipcMain._invokeHandlers.get('paper:save');
+      ipcMain.removeHandler('paper:save');
+      ipcMain.handle('paper:save', (event, paper) => {
+        const variants = Object.values(paper.outputVariants?.translations || {});
+        if (paper.blocks.length === 4 && variants.some(rows => rows[1]?.source?.[1] === original)) {
+          ipcMain.removeHandler('paper:save');
+          ipcMain.handle('paper:save', save);
+          throw new Error('Simulated archive write failure.');
+        }
+        return save(event, paper);
+      });
+    }, blocks[1].text);
+    await undo.click();
+    await page.getByText(/Your edit is still in place/).first().waitFor();
+    assert.equal(readPaper().blocks.length, 4);
+    assert.equal(await undo.isEnabled(), true);
+    await undo.click();
+    await waitFor(() => readPaper().blocks.length === 3, 'cross-language Undo saved');
+    assert.equal(readPaper().taskSettings.targetLanguage, 'French');
+    assert.ok(readPaper().blocks.every(block => !block.translation && block.status === 'pending'));
+    assert.equal(readPaper().summary, null);
+    assert.equal(readPaper().connectedTranslation, '');
+    assert.deepEqual(readPaper().blocks[1].notes, baseline[1].notes);
+    assert.deepEqual(readPaper().blocks[1].translationHighlights, []);
+    await app.close(); app = null;
+    await launch();
+    assert.equal(readPaper().taskSettings.targetLanguage, 'French');
+    assert.equal(readPaper().blocks[1].translation, '');
+    await changeTarget(settings.targetLanguage);
+    await waitFor(() => readPaper().blocks[1].translation === baseline[1].translation, 'original language returned after restart');
+    assert.deepEqual(readPaper().blocks[1].translationHighlights, baseline[1].translationHighlights);
+    assert.equal(readPaper().blocks[2].translation, '编辑后生成且应保留的新译文。');
+    assert.equal(readPaper().summary.target, paper.summary.target);
+    assert.equal(readPaper().connectedTranslation, paper.connectedTranslation);
+    assert.equal(readPaper().connectedStale, false);
+    assert.equal(requests.length, 1, 'switching settings and undo must not invoke translation');
+
     await page.locator('.library-row').filter({ hasText: pdfPaper.name }).click();
     await page.getByRole('heading', { name: pdfPaper.name, exact: true }).waitFor();
     await app.evaluate(({ ipcMain }) => {
@@ -395,6 +450,7 @@ async function run() {
       'late index-only library-label completion preserves editor draft and exact other-paper bytes',
       'long text scroll at 980x620 and 200% zoom', 'split annotation migration and selective translation invalidation',
       'undo preserves newer unrelated output', 'restart annotations and translations',
+      'cross-language Undo after archive failure, retry and restart',
       'MinerU preflight cannot replace an active editor', 'isolated data reset closes erased drafts and releases commands'
     ] };
     fs.writeFileSync(path.join(workspace, 'result.json'), JSON.stringify(result, null, 2));

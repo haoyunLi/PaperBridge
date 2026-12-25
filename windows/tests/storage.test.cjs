@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { withWindowsReadLock } = require('./windows-read-lock.cjs');
 const { createStore, safeId, bootstrapSnapshot } = require('../electron/storage.cjs');
 const { vendorOf } = require('../electron/hardware.cjs');
@@ -101,6 +102,103 @@ test('a Windows sharing violation preserves the paper and a brief lock clears wi
   assert.deepEqual(createStore(root).paper(id).notes, edited.notes);
   assert.equal(fs.readFileSync(primary + '.backup', 'utf8'), before);
 });
+
+test('equivalent autosaves preserve the previous distinct reading position and all file revisions', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-unchanged-reading-');
+  const store = createStore(root);
+  const id = '1'.repeat(64);
+  const file = path.join(root, 'papers', id + '.json');
+  const first = { id, name: 'Flight', blocks: [{ id: 1, text: 'Birds' }], position: { block: 1, page: 1 } };
+  store.savePaper(first);
+  store.markPaperOpened(id);
+  store.savePaper({ ...first, position: { block: 1, page: 2 } });
+  store.updateLibraryMetadata({ id, title: 'Field notes', tags: ['bird'] });
+  const paths = [file, file + '.backup', path.join(root, 'last-workspace.json'), path.join(root, 'library-index.json')];
+  const revisions = () => paths.map(name => {
+    const { ino, mtimeNs } = fs.statSync(name, { bigint: true });
+    return [ino, mtimeNs, fs.readFileSync(name, 'utf8')];
+  });
+  const before = revisions();
+  const reopened = createStore(root);
+  const loaded = reopened.paper(id);
+  assert.equal(loaded.libraryTitle, 'Field notes');
+  reopened.savePaper({ ...loaded, position: { page: 2, block: 1 } });
+  assert.deepEqual(revisions(), before);
+  assert.equal(JSON.parse(fs.readFileSync(file + '.backup')).position.page, 1);
+});
+
+test('interrupted save prefers the newer same-ID body, repairs a stale recent copy and preserves the older backup', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-current-recovery-');
+  const store = createStore(root);
+  const id = '2'.repeat(64);
+  const file = path.join(root, 'papers', id + '.json');
+  const recent = path.join(root, 'last-workspace.json');
+  const first = { id, name: 'Evidence', position: { page: 1 }, blocks: [{ id: 1, text: 'Source', notes: [] }] };
+  store.savePaper(first);
+  store.markPaperOpened(id);
+  store.updateLibraryMetadata({ id, title: 'Retained label', tags: ['test'] });
+  // Simulate an abrupt exit after the paper rename, before the recent copy and index.
+  const child = spawnSync(process.execPath, ['-e', `
+    const [moduleName, root, id] = process.argv.slice(1);
+    const store = require(moduleName).createStore(root);
+    const changed = store.paper(id);
+    changed.position.page = 2;
+    Object.assign(changed.blocks[0], { status: 'ok', translation: '原文', notes: ['Newest'] });
+    store.savePaper(changed, () => process.exit(75));
+  `, require.resolve('../electron/storage.cjs'), root, id], { windowsHide: true, encoding: 'utf8' });
+  assert.equal(child.status, 75, child.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(recent)).position.page, 1);
+  const reopened = createStore(root);
+  const latest = reopened.paper(reopened.lastPaperId());
+  assert.equal(latest.position.page, 2);
+  assert.equal(latest.libraryTitle, 'Retained label');
+  assert.equal(reopened.list()[0].translatedCount, 1);
+  reopened.savePaper(latest);
+  const backup = fs.readFileSync(file + '.backup');
+  assert.equal(JSON.parse(backup).position.page, 1);
+  fs.writeFileSync(file, backup);
+  assert.deepEqual(createStore(root).paper(id), latest, 'A valid older primary cannot replace a newer indexed snapshot');
+  fs.writeFileSync(file, '{damaged');
+  const recovered = createStore(root);
+  assert.equal(recovered.lastPaperId(), id);
+  assert.deepEqual(recovered.paper(id), latest);
+  recovered.savePaper(latest);
+  assert.deepEqual(fs.readFileSync(file + '.backup'), backup);
+  fs.writeFileSync(file, '{damaged');
+  fs.writeFileSync(recent, JSON.stringify({ ...latest, id: '3'.repeat(64) }));
+  assert.equal(createStore(root).paper(id).position.page, 1, 'An unrelated recent paper is never used for recovery');
+  fs.writeFileSync(recent, '{damaged');
+  assert.equal(createStore(root).paper(id).position.page, 1);
+  fs.writeFileSync(recent, JSON.stringify(latest));
+  fs.unlinkSync(file);
+  fs.unlinkSync(file + '.backup');
+  assert.deepEqual(createStore(root).paper(id), latest);
+  assert.ok(createStore(root).list()[0].workspaceAvailable);
+  store.clearData();
+  assert.equal(fs.existsSync(recent), false);
+  assert.deepEqual(createStore(root).list(), []);
+});
+
+test('a Windows lock on the backup prevents overwriting a good primary until retry',
+  { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
+    const root = temporaryWorkspace(t, 'paperbridge-locked-backup-');
+    const store = createStore(root);
+    const id = '3'.repeat(64);
+    const file = path.join(root, 'papers', id + '.json');
+    const snapshot = page => ({ id, name: 'Spectra', blocks: [], position: { page } });
+    store.savePaper(snapshot(1));
+    store.savePaper(snapshot(2));
+    await withWindowsReadLock(file + '.backup', async releaseSoon => {
+      assert.throws(() => store.savePaper(snapshot(3)), error => ['EPERM', 'EBUSY', 'EACCES'].includes(error.code));
+      assert.equal(createStore(root).paper(id).position.page, 2);
+      assert.equal(JSON.parse(fs.readFileSync(file + '.backup')).position.page, 1);
+      assert.ok(fs.readdirSync(path.dirname(file)).every(name => !name.endsWith('.tmp')));
+      await releaseSoon();
+      store.savePaper(snapshot(3));
+    });
+    assert.equal(createStore(root).paper(id).position.page, 3);
+    assert.equal(JSON.parse(fs.readFileSync(file + '.backup')).position.page, 2);
+  });
 
 test('workspace saves papers and can recover a damaged primary file', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paperbridge-test-'));

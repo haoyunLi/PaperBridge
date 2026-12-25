@@ -1,6 +1,6 @@
 {
   "name": "paperbridge-windows",
-  "version": "0.2.166",
+  "version": "0.2.167",
   "private": true,
   "description": "Local academic paper reader for Windows",
   "main": "electron/main.cjs",
@@ -67,7 +67,7 @@
     "test:supplement-text-e2e": "node tests/supplement-text-e2e.cjs",
     "test:paper-attachments-e2e": "node tests/paper-attachments-e2e.cjs && node tests/literal-asset-e2e.cjs",
     "test:nested-resource-e2e": "node tests/nested-resource-e2e.cjs --deep --equations --tex",
-    "test:markdown-navigation-e2e": "node tests/markdown-navigation-e2e.cjs --reflow --modes --table --full-table",
+    "test:markdown-navigation-e2e": "node tests/markdown-navigation-e2e.cjs --reflow --modes --table --full-table && node tests/markdown-interaction-e2e.cjs",
     "test:connected-translation-e2e": "node tests/connected-translation-e2e.cjs",
     "test:summary-e2e": "node tests/summary-e2e.cjs --long-bibliography",
     "test:live-bibliography": "node tests/live-bibliography.cjs",

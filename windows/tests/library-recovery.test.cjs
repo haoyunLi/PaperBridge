@@ -302,10 +302,51 @@ test('invalid blocks cannot be opened or overwrite an existing workspace', t => 
   fs.writeFileSync(primary, JSON.stringify({ id, name: 'Broken workspace', blocks: [null] }));
   const backup = `${primary}.backup`;
   if (fs.existsSync(backup)) fs.unlinkSync(backup);
+  assert.equal(store.paper(id).blocks[0].text, 'One', 'The recently opened paper can still recover independently');
+  fs.writeFileSync(path.join(root, 'last-workspace.json'), JSON.stringify({ id, blocks: [null] }));
   assert.equal(store.paper(id), null);
   assert.equal(store.list()[0].workspaceAvailable, false);
   assert.equal(store.lastPaperId(), null);
   assert.throws(() => store.markPaperOpened(id), /could not be loaded/);
+});
+
+test('malformed nested paragraph fields cannot displace a usable snapshot or crash summary restoration', t => {
+  const { reviewSavedReferenceCoverage } = require('../src/references.mjs');
+  const root = workspace(t, 'paperbridge-broken-paragraph-');
+  const id = '6'.repeat(64);
+  const file = path.join(root, 'papers', id + '.json');
+  const store = createStore(root);
+  store.savePaper(paper(id, { summary: { text: 'Summary' } }));
+  store.markPaperOpened(id);
+  const good = store.paper(id);
+  for (const invalid of [{ text: {} }, { translation: 12 }, { notes: {} }, { highlights: [null] }]) {
+    const broken = { ...good, blocks: [{ ...good.blocks[0], ...invalid }] };
+    assert.throws(() => store.savePaper(broken), /Invalid paper workspace/);
+    fs.writeFileSync(file, JSON.stringify(broken));
+    assert.deepEqual(reviewSavedReferenceCoverage(createStore(root).paper(id)).blocks, good.blocks);
+    store.savePaper(good);
+    assert.equal(fs.existsSync(file + '.backup'), false);
+  }
+});
+
+test('an older index backup recovers its labels alongside a newer paper found only as a backup', t => {
+  const root = workspace(t, 'paperbridge-backup-only-');
+  const first = '7'.repeat(64), second = '8'.repeat(64);
+  const store = createStore(root);
+  store.savePaper(paper(first));
+  store.updateLibraryMetadata({ id: first, title: 'Reading group', tags: ['Friday'] });
+  store.savePaper(paper(second, { name: 'New findings' }));
+  const file = path.join(root, 'papers', second + '.json');
+  fs.renameSync(file, file + '.backup');
+  fs.writeFileSync(path.join(root, 'library-index.json'), '{interrupted');
+  const restarted = createStore(root);
+  const entries = restarted.list();
+  assert.equal(entries.length, 2);
+  assert.equal(entries.find(item => item.id === first).name, 'Reading group');
+  assert.deepEqual(entries.find(item => item.id === first).tags, ['Friday']);
+  assert.ok(entries.find(item => item.id === second).workspaceAvailable);
+  assert.equal(restarted.paper(second).name, 'New findings');
+  assert.equal(createStore(root).list().length, 2);
 });
 
 test('read-time legacy index migration stays available and exposes a retryable persistence warning', t => {

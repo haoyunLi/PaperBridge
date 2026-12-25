@@ -5,6 +5,136 @@ const paperHelpers = import('../src/paper.mjs');
 
 function paper(blocks, extra = {}) { return { id: 'test-paper', blocks: blocks.map((block, index) => ({ id: index + 1, status: 'pending', ...block })), ...extra }; }
 
+const initial = { aiProvider: 'ollama', translationModel: 'local-a', summaryModel: 'summary-a',
+  ollamaBaseURL: 'http://localhost:11434', sourceLanguage: 'English', targetLanguage: 'French', maxParagraphChars: 1800 };
+async function editFixture() {
+  const { createUndoEntry, applyUndoEntry } = await undo;
+  const { switchOutputSettings } = await import('../src/outputCache.mjs');
+  const { splitBlockAt } = await paperHelpers;
+  const pair = { sourceLanguage: 'English', targetLanguage: 'French' };
+  const before = paper([
+    { text: 'First. Second.', translation: 'Premier. Deuxième.', status: 'ok', translationLanguage: pair, bookmark: true,
+      notes: [{ id: 'source', kind: 'source', text: 'Second', offset: 7, body: 'Original note' },
+        { id: 'translated', kind: 'translation', text: 'Premier', offset: 0, body: 'French note' }],
+      translationHighlights: [{ id: 'mark', text: 'Premier', offset: 0, color: 'amber' }] },
+    { text: 'Another passage.', translation: 'Ancien.', status: 'ok', translationLanguage: pair }
+  ], { taskSettings: initial, sourceMode: 'text', type: 'text', summary: { source: 'Summary A', target: 'Résumé A' },
+    connectedTranslation: 'Full A', connectedLanguage: pair, connectedStale: false,
+    viewNotes: [{ id: 'full', scope: 'fullTranslation', body: 'Full note' }, { id: 'summary', scope: 'summarySource', body: 'Summary note' }] });
+  const split = splitBlockAt(before.blocks[0], 7);
+  const after = { ...before, blocks: [...split, before.blocks[1]].map((block, index) => ({ ...block, id: index + 1 })),
+    connectedStale: true, summary: { ...before.summary, stale: true } };
+  const range = { start: 0, beforeEnd: 1, afterEnd: 2 };
+  const select = (paper, next) => ({ ...switchOutputSettings(paper, paper.taskSettings, next), taskSettings: next });
+  return { before, after, range, entry: createUndoEntry(before, after, range), createUndoEntry, applyUndoEntry, select };
+}
+
+test('undo after a provider, language, model or translation style switch restores each model only under its own keys across restart', async () => {
+  const { before, after, entry, applyUndoEntry, select } = await editFixture();
+  for (const change of [{ aiProvider: 'openai', openAITranslationModel: 'test', openAISummaryModel: 'test' },
+    { targetLanguage: 'German' }, { translationModel: 'local-b' }, { translationStyleGuide: 'Brief.' }]) {
+    const active = select(after, { ...initial, ...change });
+    const restored = applyUndoEntry(active, entry);
+    assert.deepEqual(restored.blocks.map(row => row.text), before.blocks.map(row => row.text));
+    assert.ok(restored.blocks.every(row => row.status === 'pending' && !row.translation && !row.translationLanguage));
+    assert.equal(restored.summary, null);
+    assert.equal(restored.connectedTranslation, '');
+    assert.deepEqual(restored.viewNotes, []);
+    assert.deepEqual(restored.blocks[0].notes, before.blocks[0].notes.slice(0, 1));
+    assert.deepEqual(restored.blocks[0].translationHighlights, []);
+    assert.equal(restored.blocks[0].bookmark, true);
+    assert.deepEqual(restored.taskSettings, active.taskSettings);
+    const old = select(JSON.parse(JSON.stringify(restored)), initial);
+    assert.deepEqual(old.blocks.map(row => row.translation), before.blocks.map(row => row.translation));
+    assert.deepEqual(old.blocks[0].notes, before.blocks[0].notes);
+    assert.deepEqual(old.blocks[0].translationHighlights, before.blocks[0].translationHighlights);
+    assert.equal(old.connectedTranslation, before.connectedTranslation);
+    assert.equal(old.connectedStale, false);
+    assert.deepEqual(old.summary, before.summary);
+    assert.deepEqual(old.viewNotes, before.viewNotes);
+  }
+});
+
+test('undo keeps newer unaffected rows in both languages and retains post-edit note changes without leaking translation highlights', async () => {
+  const { after, entry, applyUndoEntry, select } = await editFixture();
+  const german = { ...initial, targetLanguage: 'German' };
+  after.blocks[2].translation = 'Nouveau.';
+  after.blocks[0].notes.find(note => note.id === 'translated').body = 'Updated French note';
+  after.blocks[0].translationHighlights = [];
+  after.viewNotes[0].body = 'Updated full note';
+  const active = select(after, german);
+  active.blocks[1].notes[0].body = 'Edited after switch';
+  active.blocks[2] = { ...active.blocks[2], translation: 'Neu.', status: 'ok',
+    translationLanguage: { sourceLanguage: 'English', targetLanguage: 'German' },
+    translationHighlights: [{ text: 'Neu', offset: 0, color: 'teal' }] };
+  active.connectedTranslation = 'New German draft';
+  active.connectedLanguage = active.blocks[2].translationLanguage;
+  active.summary = { source: 'New summary', target: 'Neu.' };
+  const restored = applyUndoEntry(active, entry);
+  assert.equal(restored.blocks[0].translation, '');
+  assert.equal(restored.blocks[0].notes[0].offset, 7);
+  assert.equal(restored.blocks[0].notes[0].body, 'Edited after switch');
+  assert.equal(restored.blocks[1].translation, 'Neu.');
+  assert.equal(restored.blocks[1].translationHighlights[0].text, 'Neu');
+  assert.equal(restored.connectedStale, true);
+  assert.equal(restored.connectedTranslation, 'New German draft');
+  assert.equal(restored.summary.target, 'Neu.');
+  const old = select(restored, initial);
+  assert.deepEqual(old.blocks.map(block => block.translation), ['Premier. Deuxième.', 'Nouveau.']);
+  assert.equal(old.viewNotes.find(note => note.id === 'full').body, 'Updated full note');
+  assert.equal(old.blocks[0].notes[0].body, 'Edited after switch');
+  assert.equal(old.blocks[0].notes.find(note => note.id === 'translated').body, 'Updated French note');
+  assert.deepEqual(old.blocks[0].translationHighlights, []);
+  assert.deepEqual(old.blocks[1].translationHighlights, []);
+  const again = select(old, german);
+  assert.equal(again.blocks[1].translation, 'Neu.');
+  assert.equal(again.connectedTranslation, 'New German draft');
+  assert.equal(again.connectedStale, true);
+});
+
+test('chunk and summary settings change only their own output families during undo', async () => {
+  const { after, entry, applyUndoEntry, select } = await editFixture();
+  const chunk = applyUndoEntry(select(after, { ...initial, maxParagraphChars: 900 }), entry);
+  assert.ok(chunk.blocks.every(row => !row.translation));
+  assert.equal(chunk.summary.source, 'Summary A');
+  assert.equal(chunk.connectedTranslation, 'Full A');
+  assert.equal(chunk.connectedStale, false);
+  const summary = applyUndoEntry(select(after, { ...initial, summaryModel: 'summary-b' }), entry);
+  assert.equal(summary.blocks[0].translation, 'Premier. Deuxième.');
+  assert.equal(summary.summary, null);
+  assert.equal(summary.connectedTranslation, 'Full A');
+  const restored = select(summary, initial);
+  assert.equal(restored.summary.source, 'Summary A');
+});
+
+test('a pre-existing active variant reopens against the exact original source after undo', async () => {
+  const { before, after, range, createUndoEntry, applyUndoEntry, select } = await editFixture();
+  const german = { ...initial, targetLanguage: 'German' };
+  const earlier = select(before, german);
+  earlier.blocks = earlier.blocks.map((row, i) => ({ ...row, status: 'ok', translation: 'German ' + i,
+    translationLanguage: { sourceLanguage: 'English', targetLanguage: 'German' } }));
+  earlier.summary = { source: 'English summary', target: 'German summary' };
+  earlier.connectedTranslation = 'German full draft';
+  const original = select(earlier, initial);
+  const edited = { ...after, outputVariants: original.outputVariants };
+  const active = select(edited, german);
+  const restored = applyUndoEntry(active, createUndoEntry(original, edited, range));
+  assert.deepEqual(restored.blocks.map(row => row.translation), ['German 0', 'German 1']);
+  assert.equal(restored.summary.target, 'German summary');
+  assert.equal(restored.connectedTranslation, 'German full draft');
+  assert.equal(restored.connectedStale, false);
+});
+
+test('undo snapshots and archived outputs exclude account credentials and authenticated endpoint URLs', async () => {
+  const { before, after, range, createUndoEntry, applyUndoEntry, select } = await editFixture();
+  const unsafe = { ...initial, apiKey: 'never-save-this', openAIKey: 'never-save-this',
+    ollamaBaseURL: 'http://user:never-save-this@localhost:11434?token=never-save-this' };
+  const entry = createUndoEntry({ ...before, taskSettings: unsafe }, after, range);
+  const active = select({ ...after, taskSettings: unsafe }, { ...initial, targetLanguage: 'German' });
+  const restored = applyUndoEntry(active, entry);
+  assert.doesNotMatch(JSON.stringify([entry, restored.outputVariants, restored.sourceSettings]), /never-save-this/);
+});
+
 test('annotation, bookmark and paragraph undo have independent capacity and respect remapped anchors', async () => {
   const { createUndoEntry, recordUndoEntry, remainingUndoEntries, applyUndoEntry } = await undo;
   const base = paper([{ text: 'A sentence.' }]);

@@ -331,7 +331,8 @@ async function run() {
     await page.locator('.inspector-result.explain').waitFor();
     const explanationLanguage = page.getByLabel('Explanation language');
     await explanationLanguage.selectOption('French');
-    await page.locator('.inspector-result').first().waitFor({ state: 'detached' });
+    await page.locator('.inspector-result.explain').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.inspector-result.translate').count(), 1, 'Changing the explanation language retains the same translation');
     await explanationLanguage.selectOption('English');
     await page.locator('.inspector-result.translate').waitFor();
     await page.locator('.inspector-result.explain').waitFor();

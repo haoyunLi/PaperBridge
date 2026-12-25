@@ -155,7 +155,10 @@ for (const name of ['joined title and names', 'separate names and numbered affil
   assert.ok(mac.at(-1).split('\n').at(-1) === win.at(-1), name + ' preserves the same following body sentence');
 }
 console.log('Compared eight clipboard layouts with native macOS and checked the original numbering and citation punctuation.');
-const searchBlocks = fixtures.readerSearch.blocks.map(({ source, translation }, index) => ({ id: index + 1, text: source, translation }));
+// Native 1.11 searches only completed translations. The shared fixture's
+// translated strings represent successful rows, including non-ASCII cases.
+const searchBlocks = fixtures.readerSearch.blocks.map(({ source, translation }, index) =>
+  ({ id: index + 1, text: source, translation, status: translation ? 'ok' : 'pending' }));
 assert.deepEqual(fixtures.readerSearch.queries.map(query => filteredReaderBlocks(searchBlocks, query).map(block => block.id)),
   reference.readerSearch, 'Search the source and translation independently, using native case and accent boundaries');
 console.log(`Verified ${fixtures.readerSearch.queries.length} Reader queries against native macOS search.`);

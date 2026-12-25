@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { trimLibraryText } = require('./library-metadata.mjs');
 const { savedStyleGuide } = require('./translation-style.mjs');
 const readingAppearanceDefaults = require('./reading-appearance.json');
@@ -96,48 +97,90 @@ function replaceJsonFile(staged, target) {
   }
 }
 
-function writeJson(file, value, { validBackup, captureRevision = false } = {}) {
+function readPrimaryForSave(file, valid) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  try {
+    const text = fs.readFileSync(fd, 'utf8');
+    let value;
+    try { value = JSON.parse(text); } catch { return null; }
+    return !valid || valid(value) ? { text, value, revision: fileRevision(fd) } : null;
+  } finally { fs.closeSync(fd); }
+}
+
+function replaceText(file, text, captureRevision = false) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
   const fd = fs.openSync(temporary, 'w');
+  let committed = false;
   try {
-    const serialized = JSON.stringify(value, null, 2);
-    fs.writeFileSync(fd, serialized, 'utf8');
-    if (fs.existsSync(file)) {
-      try {
-        const prior = fs.readFileSync(file, 'utf8');
-        const parsed = JSON.parse(prior);
-        if (prior !== serialized && (!validBackup || validBackup(parsed))) {
-          const backup = `${file}.backup`;
-          const pending = `${backup}.${process.pid}.tmp`;
-          fs.writeFileSync(pending, prior);
-          replaceJsonFile(pending, backup);
-        }
-      } catch { /* retain older backup */ }
-    }
+    fs.writeFileSync(fd, text, 'utf8');
     replaceJsonFile(temporary, file);
+    committed = true;
     // Stat our own handle so a concurrent replacement cannot stamp a different paper.
     return captureRevision ? fileRevision(fd) : null;
-  } finally { fs.closeSync(fd); }
+  } finally {
+    fs.closeSync(fd);
+    if (!committed) try { fs.unlinkSync(temporary); } catch { /* retain the original save error */ }
+  }
+}
+
+function writeJson(file, value, { validBackup } = {}) {
+  const text = JSON.stringify(value, null, 2);
+  const previous = readPrimaryForSave(file, validBackup);
+  if (previous?.text === text) return;
+  // Only malformed data may be skipped. A failed backup write must leave a good primary intact.
+  if (previous) replaceText(`${file}.backup`, previous.text);
+  replaceText(file, text);
+}
+
+function savePaperBody(file, paper) {
+  const previous = readPrimaryForSave(file, value => validPaper(value, paper.id));
+  // Library title and tags are durable in the independent index. Overlaying those fields
+  // on open and setting updatedAt on save must not consume the previous distinct version.
+  const content = ({ updatedAt, libraryTitle, tags, ...body }) => body;
+  const saved = { ...paper, updatedAt: new Date().toISOString() };
+  const text = JSON.stringify(saved, null, 2);
+  if (previous && isDeepStrictEqual(content(previous.value), content(JSON.parse(text)))) return previous;
+  if (previous) replaceText(`${file}.backup`, previous.text);
+  const revision = replaceText(file, text, true);
+  return { value: saved, text, revision, changed: true };
 }
 
 const LIBRARY_INDEX_VERSION = 1;
 
-function validPaper(value, id) {
-  return value && typeof value === 'object' && !Array.isArray(value) && value.id === id &&
-    Array.isArray(value.blocks) && value.blocks.every(block => block && typeof block === 'object' && !Array.isArray(block))
-    ? value : null;
+function validBlock(block) {
+  // Missing fields are common in older saves. Wrong types break Reader before a user can retry.
+  return isRecord(block) && (block.text == null || typeof block.text === 'string') &&
+    (block.translation == null || typeof block.translation === 'string') &&
+    ['notes', 'highlights', 'translationHighlights'].every(key =>
+      block[key] == null || (Array.isArray(block[key]) && block[key].every(item => item != null)));
 }
 
-function readPaperRecord(file, id, indexedRevision) {
-  for (const candidate of [file, `${file}.backup`]) {
+function validPaper(value, id) {
+  return isRecord(value) && value.id === id && (value.name == null || typeof value.name === 'string') &&
+    Array.isArray(value.blocks) && value.blocks.every(validBlock) ? value : null;
+}
+
+function readPaperRecord(file, id, { entry, recentFile, indexed = false }) {
+  for (const candidate of [file, recentFile, `${file}.backup`]) {
+    if (!candidate) continue;
     let fd;
     try {
       fd = fs.openSync(candidate, 'r');
-      // Backups are validated on use. A repaired primary must regain precedence.
+      // Only the primary file can use the library's cached file revision.
       const revision = candidate === file ? fileRevision(fd) : null;
-      if (revision && revision === indexedRevision) return { revision };
+      if (indexed && revision && revision === entry?.paperRevision) return { revision };
       const paper = validPaper(JSON.parse(fs.readFileSync(fd, 'utf8')), id);
+      // A valid but older primary can be restored over the active paper. Check the
+      // independent copy only when the library recorded a later successful save.
+      if (paper && candidate === file && recentFile && Date.parse(entry?.updatedAt) > Date.parse(paper.updatedAt)) {
+        try {
+          const recent = validPaper(JSON.parse(fs.readFileSync(recentFile, 'utf8')), id);
+          if (Date.parse(recent?.updatedAt) > Date.parse(paper.updatedAt)) return { paper: recent, revision: null };
+        } catch { /* keep the valid primary */ }
+      }
       if (paper) return { paper, revision };
     } catch { /* try backup */ }
     finally { if (fd !== undefined) fs.closeSync(fd); }
@@ -199,6 +242,7 @@ function createStore(root) {
   const pdfDir = path.join(root, 'pdfs');
   const archiveCleanup = new ArchiveCleanup(root, pdfDir, papersDir);
   const lastPaperFile = path.join(root, 'last-paper.json');
+  const recentBody = path.join(root, 'last-workspace.json');
   const readRecent = () => readJson(lastPaperFile, {}, validRecent,
     value => validRecent({ id: value?.id }) ? { id: value.id } : undefined);
   const libraryIndexFile = path.join(root, 'library-index.json');
@@ -206,11 +250,12 @@ function createStore(root) {
   const paperPath = id => path.join(papersDir, `${safeId(id)}.json`);
   const pdfPath = id => path.join(pdfDir, `${safeId(id)}.pdf`);
   const writeIndex = index => writeJson(libraryIndexFile, index, { validBackup: normalizeLibraryIndex });
-  const reconcileLibraryIndex = ({ tolerateWriteFailure = false } = {}) => {
+  const reconcileLibraryIndex = ({ tolerateWriteFailure = false, recent = readRecent() } = {}) => {
     const index = readLibraryIndex(libraryIndexFile);
     const available = new Set();
     const files = fs.existsSync(papersDir) ? fs.readdirSync(papersDir) : [];
     const ids = new Set(files.map(name => name.match(/^([a-f0-9]{64})\.json(?:\.backup)?$/)?.[1]).filter(Boolean));
+    if (recent.id && fs.existsSync(recentBody)) ids.add(recent.id);
     let changed = false;
     for (const id of ids) {
       const entry = index.entries[id];
@@ -218,7 +263,7 @@ function createStore(root) {
       const currentProgress = entry?.referenceCoverageVersion === referenceCoverageVersion &&
         Number.isInteger(entry.translatableCount) && entry.translatableCount >= entry.translatedCount &&
         entry.translatableCount <= entry.blockCount;
-      const record = readPaperRecord(paperPath(id), id, currentProgress ? entry.paperRevision : null);
+      const record = readPaperRecord(paperPath(id), id, { entry, indexed: currentProgress, recentFile: recent.id === id && recentBody });
       if (!record) continue;
       available.add(id);
       if (!record.paper) continue;
@@ -236,8 +281,8 @@ function createStore(root) {
   };
   const librarySnapshot = () => {
     libraryPersistenceWarning = '';
-    const { index, available } = reconcileLibraryIndex({ tolerateWriteFailure: true });
     const recent = readRecent();
+    const { index, available } = reconcileLibraryIndex({ tolerateWriteFailure: true, recent });
     const library = Object.values(index.entries).map(entry => {
       const opened = recent?.openedAt?.[entry.id];
       return { id: entry.id, name: entry.libraryTitle || entry.documentName, tags: [...entry.tags], createdAt: entry.createdAt,
@@ -248,7 +293,9 @@ function createStore(root) {
       || (b.lastOpened || b.createdAt || b.updatedAt || '').localeCompare(a.lastOpened || a.createdAt || a.updatedAt || ''));
     return { library, lastPaperId: available.has(recent?.id) ? recent.id : null };
   };
-  const availableRecord = id => readPaperRecord(paperPath(id), id, readLibraryIndex(libraryIndexFile).entries[id]?.paperRevision);
+  const availableRecord = (id, recent) => readPaperRecord(paperPath(id), id, {
+    entry: readLibraryIndex(libraryIndexFile).entries[id], indexed: true, recentFile: recent.id === id && recentBody
+  });
   return {
     root,
     pdfPath,
@@ -282,20 +329,35 @@ function createStore(root) {
     },
     paper(id) {
       const safe = safeId(id);
-      const paper = readPaperRecord(paperPath(safe), safe)?.paper;
-      if (!paper) return null;
       const entry = readLibraryIndex(libraryIndexFile).entries[safe];
+      const paper = readPaperRecord(paperPath(safe), safe, { entry, recentFile: readRecent().id === safe && recentBody })?.paper;
+      if (!paper) return null;
       return entry ? { ...paper, libraryTitle: entry.libraryTitle, tags: [...entry.tags] } : paper;
     },
     lastPaperId() {
-      const id = readRecent().id;
-      try { return availableRecord(id) ? id : null; }
+      const recent = readRecent();
+      try { return availableRecord(recent.id, recent) ? recent.id : null; }
       catch { return null; }
     },
     markPaperOpened(id) {
       safeId(id);
-      if (!availableRecord(id)) throw new Error('Paper could not be loaded.');
       const previous = readRecent();
+      const record = availableRecord(id, previous);
+      if (!record) throw new Error('Paper could not be loaded.');
+      if (previous.id !== id || !fs.existsSync(recentBody)) {
+        // A fallback record may come from the backup. Never copy its damaged primary.
+        if (record.paper) replaceText(recentBody, JSON.stringify(record.paper, null, 2));
+        else {
+          const temporary = `${recentBody}.${process.pid}.tmp`;
+          try {
+            fs.copyFileSync(paperPath(id), temporary);
+            replaceJsonFile(temporary, recentBody);
+          } catch (error) {
+            try { fs.unlinkSync(temporary); } catch { /* preserve the copy error */ }
+            throw error;
+          }
+        }
+      }
       const lastOpened = new Date().toISOString();
       writeJson(lastPaperFile, { id, openedAt: { ...previous.openedAt, [id]: lastOpened } }, { validBackup: validRecent });
       return { id, lastOpened };
@@ -303,11 +365,13 @@ function createStore(root) {
     savePaper(paper, onPaperWritten) {
       const id = safeId(paper?.id);
       if (!validPaper(paper, id)) throw new Error('Invalid paper workspace.');
-      const saved = { ...paper, id, updatedAt: new Date().toISOString() };
-      const revision = writeJson(paperPath(id), saved, { validBackup: value => validPaper(value, id), captureRevision: true });
+      const body = savePaperBody(paperPath(id), paper);
       onPaperWritten?.();
+      if (readRecent().id === id && (body.changed || !fs.existsSync(recentBody) || fs.readFileSync(recentBody, 'utf8') !== body.text)) {
+        replaceText(recentBody, body.text);
+      }
       const index = readLibraryIndex(libraryIndexFile);
-      index.entries[id] = libraryEntryFromPaper(saved, index.entries[id], revision);
+      index.entries[id] = libraryEntryFromPaper({ ...paper, updatedAt: body.value.updatedAt }, index.entries[id], body.revision);
       writeIndex(index);
     },
     updateLibraryMetadata({ id, title, tags }) {

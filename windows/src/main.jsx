@@ -18,7 +18,7 @@ import { omitClippedFigureText } from './pdfFigureText.mjs';
 import { rotatedSelectionContent, usesPageRotation, verticalSelectionContent, wholePdfPageText } from './pdfLayout.mjs';
 import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnchors, pdfAnnotationPlan, canRecheckPdfPageGap, resolvedPdfOffset, samePdfSelection, storedPdfAnchors, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
-import { blockMarkdown, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
+import { blockMarkdown, generatedSelectionOffsets, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
 import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, includesUnselectedPercentage, explainPrompt, paragraphExplanationPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, missingMarkerRetry, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
 import { referenceBlockIds, sectionRanges, overviewSectionIds, translationRangeIds, qualityIssues, summaryNeedsTextRefresh, markdownSummaryTextVersion, legacySummaryTextNotice, staleSummaryNotice, summarySourceBlocks, summarySourceBatches, validatedSummaryQuote, summaryQuoteMatch, parseSummaryClaims, summarySourceCandidates, claimsMarkdown, revalidateSummaryClaims, remapSummaryEvidence, reflowBlock, mergeBlocks, editedParagraphs } from './paper.mjs';
@@ -188,9 +188,20 @@ function annotationRanges(root, annotations, source, { pdf = false } = {}) {
   }
   // PDFKit draws each highlight annotation independently on the printed page.
   const painted = pdf ? highlights : visibleHighlightSpans(highlights);
+  // Text nodes are already in document order. Locate each endpoint
+  // without walking every earlier text node for every note or highlight.
+  function nodeAt(offset) {
+    let low = 0, high = nodes.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (nodes[middle].end > offset) high = middle;
+      else low = middle + 1;
+    }
+    return nodes[low];
+  }
   for (const span of [...painted, ...notes]) {
-    const start = nodes.find(node => node.end > span.start);
-    const end = nodes.find(node => node.end >= span.end);
+    const start = nodeAt(span.start);
+    const end = nodeAt(span.end - 1);
     if (!start || !end) continue;
     const range = document.createRange();
     range.setStart(start.node, span.start - start.start);
@@ -233,7 +244,11 @@ function openPaperLink(event) {
 function Markdown({ children, annotations, annotationSource = children }) {
   const host = useRef(null);
   useRichAnnotations(host, children, annotations, annotationSource);
-  return <div ref={host} data-markdown-host onClick={openPaperLink} onAuxClick={openPaperLink}><ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={rehypePlugins} urlTransform={safeMarkdownUrl}>{children || ''}</ReactMarkdown></div>;
+  // Scroll and annotation state must not reparse the article or replace a
+  // live text selection when the underlying Markdown is unchanged.
+  const rendered = useMemo(() => <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={rehypePlugins}
+    urlTransform={safeMarkdownUrl}>{children || ''}</ReactMarkdown>, [children]);
+  return <div ref={host} data-markdown-host onClick={openPaperLink} onAuxClick={openPaperLink}>{rendered}</div>;
 }
 function short(text, count = 92) {
   if (!text || text.length <= count) return text;
@@ -241,12 +256,17 @@ function short(text, count = 92) {
   return prefix === text ? text : prefix + '…';
 }
 function afterReadingLayout(host, restore) {
-  requestAnimationFrame(() => {
+  function schedule() {
+    if (restore) frame = requestAnimationFrame(restore);
+  }
+  let frame = requestAnimationFrame(() => {
     const pendingFigures = [...(host?.querySelectorAll('img[src^="data:image/"]') || [])].filter(image => !image.complete);
     // Embedded MinerU figures can grow the preview after its text is ready.
-    if (pendingFigures.length) void Promise.allSettled(pendingFigures.map(image => image.decode())).then(() => requestAnimationFrame(restore));
-    else requestAnimationFrame(restore);
+    if (pendingFigures.length) void Promise.allSettled(pendingFigures.map(image => image.decode())).then(schedule);
+    else schedule();
   });
+  // Abandon the callback even if a detached image is still decoding.
+  return () => { restore = null; cancelAnimationFrame(frame); };
 }
 function domRangeIn(root, range, { visibleOnly = false, trimEdges = false } = {}) {
   if (!root || !range || !root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
@@ -1102,8 +1122,8 @@ function PaperPreview({ paper, displayMode, referenceIDs, onSelect }) {
   const { mode: sourceMode, structured } = paperArticleSource(paper);
   const blocks = paper.blocks;
   const articleAnnotations = useMemo(() => [...(paper.viewHighlights || []), ...(paper.viewNotes || [])].filter(item =>
-    item.scope === 'paperArticle' && item.displayMode === displayMode && item.sourceMode === sourceMode && !item.needsReview),
-  [paper.viewHighlights, paper.viewNotes, displayMode, sourceMode]);
+    item.scope === 'paperArticle' && item.displayMode === displayMode && item.sourceMode === sourceMode && validViewAnchor(paper, item)),
+  [paper.viewHighlights, paper.viewNotes, displayMode, sourceMode, blocks, structured]);
   useRichAnnotations(host, blocks, articleAnnotations);
   const passages = useMemo(() => blocks.map(block => {
     const visible = paperPassageVisibility(block, displayMode, referenceIDs);
@@ -1518,6 +1538,7 @@ function App() {
   editRef.current = edit;
   const [undo, setUndoState] = useState([]);
   const undoHistory = useRef(undo);
+  const archivingUndo = useRef(false);
   const [readingHistoryState, setReadingHistoryState] = useState({ back: 0, forward: 0 });
   const pendingUndoSnapshot = useRef(null);
   const noteEditingIdentity = useRef('');
@@ -1554,10 +1575,38 @@ function App() {
   const lastCommand = useRef({ name: '', at: 0 });
   const commandRef = useRef(null);
 
+  const outputChange = useRef(null);
   if (!saveQueue.current) saveQueue.current = createPaperSaveQueue({
     save: snapshot => api.savePaper(snapshot),
     onState: next => setWorkspaceSave(next),
-    onSaved: result => setLibrary(result)
+    onSaved: result => {
+      outputChange.current = null;
+      setLibrary(result);
+    },
+    recoverFailedWrite: (failed, error) => {
+      const change = outputChange.current;
+      outputChange.current = null;
+      if (!change || failed !== paperRef.current || failed.id !== change.id) return null;
+      const active = settingsRef.current;
+      const restored = { ...active, ...change.before };
+      cancelLookup();
+      cancelTask();
+      if (active.aiProvider !== restored.aiProvider) {
+        api.setOpenAIConsent(false).catch(() => {});
+        setOpenAIState(value => ({ ...value, consent: false }));
+      }
+      if (active.ollamaBaseURL !== restored.ollamaBaseURL) {
+        modelRefreshId.current++;
+        setRefreshingModels(false);
+        setModels([]); setOllamaStatus('unchecked'); setOllamaError('');
+      }
+      // Restoring through the same variant keys also retains changes made
+      // since the switch, including notes and the reading position.
+      const paper = { ...switchOutputSettings(failed, active, restored), taskSettings: snapshotPaperSettings(restored) };
+      settingsRef.current = restored; setSettings(restored);
+      paperRef.current = paper; setPaper(paper);
+      return { paper, error: new Error('Could not save the previous results. Restored your earlier model and language. ' + error.message) };
+    }
   });
   if (!readingHistory.current) readingHistory.current = createReadingHistory(50);
 
@@ -1570,7 +1619,7 @@ function App() {
     setUndoState(entries);
   }
   function saveUndoEntry(before, after, range) {
-    const entry = createUndoEntry(before, after, range);
+    const entry = createUndoEntry(before, after, range, settingsRef.current);
     if (entry) setUndo(recordUndoEntry(undoHistory.current, entry));
   }
   function finishNoteUndo() {
@@ -1938,7 +1987,10 @@ function App() {
       parserPreferenceEdits.current[key] = (parserPreferenceEdits.current[key] || 0) + 1;
     }
     if (lookupModelChanged || readingSettingsChanged) cancelLookup();
-    if (readingSettingsChanged) cancelTask();
+    if (readingSettingsChanged) {
+      finishNoteUndo();
+      cancelTask();
+    }
     if (tab === 'Reader' && paperRef.current && !pendingImport && !restoringScroll.current &&
         ['fontSize', 'readingWidth', 'lineHeight', 'lineSpacing'].some(key => Object.hasOwn(change, key) && change[key] !== previous[key])) {
       appearanceScroll.current = { paperId: paperRef.current.id, generation: readingRestoration.current, search, origin: captureReaderSearchOrigin() };
@@ -1957,8 +2009,22 @@ function App() {
     }
     settingsRef.current = next; setSettings(next);
     if (paperRef.current && changedKeys.length) {
+      if (readingSettingsChanged) {
+        const source = paperRef.current;
+        if (!outputChange.current && (source.summary || source.connectedTranslation || source.connectedBlocks?.length ||
+            source.blocks.some(block => block.translation || block.translationMarkdown || block.translationHighlights?.length))) {
+          outputChange.current = { id: source.id, before: {} };
+        }
+        if (outputChange.current) {
+          for (const key of changedKeys) {
+            if (!PARSER_SETTING_KEYS.includes(key) && !Object.hasOwn(outputChange.current.before, key)) {
+              outputChange.current.before[key] = previous[key];
+            }
+          }
+        }
+      }
       commitPaper(current => ({ ...(readingSettingsChanged ? switchOutputSettings(current, previous, next) : current), taskSettings: snapshotPaperSettings(next) }));
-      if (readingSettingsChanged) setUndo([]);
+      if (readingSettingsChanged) setUndo(undoHistory.current.filter(item => item.type === 'structure'));
     }
   };
   const changeExplanationLanguage = language => {
@@ -2140,13 +2206,31 @@ function App() {
     finishNoteUndo();
     pendingUndoSnapshot.current = paperRef.current;
   }
-  function undoLastChange(type) {
+  async function undoLastChange(type) {
+    if (archivingUndo.current) return;
     finishNoteUndo();
     const history = undoHistory.current;
     const entry = type ? history.findLast(item => item.type === type) : history.at(-1);
     if (!entry) return;
     if (entry.type === 'structure' && taskRef.current) { setError('Finish or stop the current task before undoing a source edit.'); return; }
-    const restored = commitPaper(current => applyUndoEntry(current, entry));
+    const current = paperRef.current;
+    const restored = applyUndoEntry(current, entry, settingsRef.current);
+    if (restored === current) return;
+    if (entry.type === 'structure' && restored.outputVariants !== current.outputVariants) {
+      // Persist the old provider's results before removing the edit from history.
+      // A failed save leaves the edited paper and the Undo command available.
+      archivingUndo.current = true;
+      try {
+        saveQueue.current.schedule({ ...current, outputVariants: restored.outputVariants });
+        if (!await saveQueue.current.flush()) {
+          setError('Could not save the previous model’s results. Your edit is still in place. Check storage and try Undo again.');
+          return;
+        }
+        if (paperRef.current !== current || undoHistory.current !== history || taskRef.current) return;
+        setError('');
+      } finally { archivingUndo.current = false; }
+    }
+    commitPaper(restored);
     if (entry.type === 'structure') {
       resetStructureNavigation();
       const restoredPage = restored.position?.page || 1;
@@ -2160,11 +2244,10 @@ function App() {
     const paperId = paperRef.current?.id;
     const sourceMode = paperArticleSource(paperRef.current).mode;
     const host = mainScrollRef.current;
-    let cancelled = false;
     const owner = beginReadingRestore();
-    afterReadingLayout(host, () => {
+    const cancel = afterReadingLayout(host, () => {
       try {
-        if (cancelled || generation !== readingRestoration.current || paperRef.current?.id !== paperId ||
+        if (generation !== readingRestoration.current || paperRef.current?.id !== paperId ||
             paperArticleSource(paperRef.current).mode !== sourceMode || paperRef.current?.position?.tab !== tab ||
             mainScrollRef.current !== host) return;
         const key = tab === 'Original' ? `Original:${page}` : tab;
@@ -2186,7 +2269,7 @@ function App() {
         }
       } finally { finishReadingRestore(owner); }
     });
-    return () => { cancelled = true; finishReadingRestore(owner); };
+    return () => { cancel(); finishReadingRestore(owner); };
   };
   const saveMainScroll = () => {
     if (clearingWorkspace.current || pendingImport || taskRef.current?.kind === 'pdfImport' || restoringScroll.current || !paperRef.current) return;
@@ -2580,7 +2663,8 @@ function App() {
     const selected = window.getSelection(); selected.removeAllRanges(); selected.addRange(range);
     const generation = readingRestoration.current;
     afterReadingLayout(host, () => {
-      if (generation === readingRestoration.current && selected.rangeCount && selected.getRangeAt(0) === range) {
+      if (generation === readingRestoration.current && host.isConnected && host.contains(range.startContainer) &&
+          selected.rangeCount && selected.getRangeAt(0) === range) {
         range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
       }
     });
@@ -2588,7 +2672,7 @@ function App() {
     const captured = { text, offset, context: rendered };
     const position = article ? {
       ...selectionOffsets(captured, null, paperArticleSource(paper)), displayMode: viewNavigation.displayMode, sourceMode: viewNavigation.sourceMode
-    } : textSelectionOffsets(captured, source, source);
+    } : generatedSelectionOffsets(captured, source);
     applyReadingSelection({ id: null, kind: article ? viewNavigation.kind || 'source' : scope === 'summarySource' ? 'source' : 'translation',
       text, scope, quote, ...position, context: rendered.slice(Math.max(0, offset - 300), offset + text.length + 300) });
     setInspector(true); setViewNavigation(null);
@@ -2780,9 +2864,8 @@ function App() {
   useEffect(() => {
     const targetTab = blockNavigation?.scope === 'paper' ? 'Paper' : 'Reader';
     if (!blockNavigation || blockNavigation.recordType === 'paragraph' || !paper || tab !== targetTab) return;
-    let cancelled = false;
-    afterReadingLayout(mainScrollRef.current, () => {
-      if (cancelled || paperRef.current?.id !== paper.id) return;
+    return afterReadingLayout(mainScrollRef.current, () => {
+      if (paperRef.current?.id !== paper.id) return;
       const request = blockNavigation;
       const block = paperRef.current.blocks.find(item => item.id === request.blockId);
       const root = request.scope === 'paper'
@@ -2822,7 +2905,6 @@ function App() {
       if (request.recordType !== 'evidence') setInspector(true);
       setBlockNavigation(null);
     });
-    return () => { cancelled = true; };
   }, [blockNavigation?.requestId, tab, displayMode, paper?.id]);
   useEffect(() => () => clearTimeout(scrollSaveTimer.current), []);
 
@@ -4265,7 +4347,7 @@ function App() {
     } else {
       captured = domRangeIn(host, range, { visibleOnly: true });
       const source = viewText(paperRef.current, scope);
-      if (captured) offsets = textSelectionOffsets(captured, source, source);
+      if (captured) offsets = generatedSelectionOffsets(captured, source);
     }
     if (!captured) return;
     const { text } = captured;

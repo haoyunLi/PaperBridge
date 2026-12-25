@@ -43,19 +43,23 @@ function paperArticleText(blocks, sourceMode, structured, displayMode) {
   const cached = articleViews.get(blocks) || new Map();
   if (cached.has(key)) return cached.get(key);
   const references = referenceBlockIds(blocks);
-  const parts = [];
+  const parts = [], sides = [];
+  let length = 0;
   for (const block of blocks) {
     const visible = paperPassageVisibility(block, displayMode, references);
     for (const kind of ['source', 'translation']) {
       if (!visible[kind]) continue;
       const markdown = paperUsesMarkdown(block, sourceMode, structured) && blockMarkdown(block, kind);
-      parts.push(markdown ? renderedBlockText(block, markdown) : (kind === 'translation' ? block.translation : block.text) || '', '\n');
+      const text = markdown ? renderedBlockText(block, markdown) : (kind === 'translation' ? block.translation : block.text) || '';
+      parts.push(text, '\n');
+      length += text.length + 1;
+      sides.push({ end: length, kind });
     }
   }
-  const text = parts.join('');
-  cached.set(key, text);
+  const article = { text: parts.join(''), sides };
+  cached.set(key, article);
   articleViews.set(blocks, cached);
-  return text;
+  return article;
 }
 
 export function paperArticleAnchorAvailable(paper, item) {
@@ -71,7 +75,10 @@ export function paperArticleAnchorAvailable(paper, item) {
   }
   if (!blocks?.length) return false;
   const structured = item.sourceMode === 'mineru' && Boolean(paper.mineruMarkdown);
-  return markdownAnnotationOffset(paperArticleText(blocks, item.sourceMode, structured, item.displayMode), item) !== null;
+  const { text, sides } = paperArticleText(blocks, item.sourceMode, structured, item.displayMode);
+  const offset = markdownAnnotationOffset(text, item);
+  // A quote left on only the opposite language side is not a valid recovery.
+  return offset !== null && (!item.kind || sides.find(side => side.end > offset)?.kind === item.kind);
 }
 
 export function validPaperArticleSelection(paper, item) {
@@ -103,10 +110,43 @@ export function selectionOffsets(captured, offset, markdown, anchorSource) {
     offset: null, ...projection,
     renderedAnchor: {
       offset: displayOffset,
-      before: captured.context.slice(Math.max(0, displayOffset - contextSize), displayOffset),
-      after: captured.context.slice(end, end + contextSize)
+      // The context window is counted in DOM UTF-16 units. Keep an emoji
+      // crossing either outer edge out of the saved string.
+      before: captured.context.slice(Math.max(0, displayOffset - contextSize), displayOffset).replace(/^[\udc00-\udfff]/, ''),
+      after: captured.context.slice(end, end + contextSize).replace(/[\ud800-\udbff]$/, '')
     }
   };
+}
+
+// Full Translation and Overview have no stable paragraph IDs. When an entire
+// rendered paragraph repeats, keep its ordinal as well as the intra-paragraph
+// UTF-16 offset. An inserted introduction then cannot move a note to its twin.
+function paragraphStarts(text, paragraph) {
+  const starts = [];
+  for (let at = text.indexOf(paragraph); at >= 0; at = text.indexOf(paragraph, at + 1)) {
+    const end = at + paragraph.length;
+    if ((!at || text[at - 1] === '\n') && (end === text.length || text[end] === '\n')) starts.push(at);
+  }
+  return starts;
+}
+
+export function generatedSelectionOffsets(captured, markdown) {
+  const { context, text, offset } = captured;
+  if (text && !text.includes('\n')) {
+    const start = offset ? context.lastIndexOf('\n', offset - 1) + 1 : 0;
+    const end = context.indexOf('\n', offset);
+    const paragraph = context.slice(start, end < 0 ? context.length : end);
+    if (paragraph && paragraph.length <= 4096) {
+      const matches = paragraphStarts(context, paragraph);
+      const ordinal = matches.indexOf(start);
+      if (ordinal >= 0 && matches.length > 1) {
+        const result = selectionOffsets(captured, null, markdown, markdown);
+        result.renderedAnchor.passage = { paragraph, ordinal, offset: offset - start };
+        return result;
+      }
+    }
+  }
+  return selectionOffsets(captured, matchingTextOffset(context, markdown, text, offset), markdown, markdown);
 }
 
 function hasRenderedAnchor(item) {
@@ -147,6 +187,14 @@ export function renderedAnchorOffset(text, item) {
 export function markdownAnnotationOffset(rendered, item, source = rendered) {
   if (typeof item?.text !== 'string' || !item.text.length || item.needsReview) return null;
   if (item.renderedAnchor ? !hasRenderedAnchor(item) : !Number.isInteger(item.offset) || item.offset < 0) return null;
+  if (item.renderedAnchor?.passage) {
+    const { paragraph, ordinal, offset } = item.renderedAnchor.passage;
+    if (!Number.isSafeInteger(ordinal) || ordinal < 0 || typeof paragraph !== 'string' ||
+        !matchesTextAt(paragraph, offset, item.text)) return null;
+    const starts = paragraphStarts(rendered, paragraph);
+    const start = starts[ordinal] ?? (starts.length === 1 ? starts[0] : null);
+    return start === null ? null : start + offset;
+  }
   const stored = item.renderedAnchor ? renderedAnchorOffset(rendered, item)
     : matchingTextOffset(source, rendered, item.text, item.offset);
   if (stored !== null) return stored;

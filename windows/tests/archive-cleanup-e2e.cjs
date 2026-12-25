@@ -58,8 +58,8 @@ async function run() {
       fs.writeFileSync(newArchive, 'Imported after the interruption.');
       app = await launch(); page = await app.firstWindow();
       await page.locator('.app').waitFor();
-      const skip = page.getByRole('button', { name: 'Skip setup', exact: true });
-      if (await skip.isVisible()) await skip.click();
+      const skip = page.getByRole('button', { name: /^(Skip setup|Return to reader)$/ });
+      if (await page.locator('.onboarding-rail').isVisible()) await skip.click();
       await localData();
       const retry = page.getByRole('button', { name: 'Retry archived PDF cleanup', exact: true });
       if (process.argv.includes('--observe')) {
@@ -92,9 +92,9 @@ async function run() {
     await bookmark.click();
     await page.waitForFunction(async id => (await window.paperBridge.loadPaper(id)).blocks[0].bookmark, second.id);
     await app.close(); app = await launch(); page = await app.firstWindow();
-    const skip = page.getByRole('button', { name: 'Skip setup', exact: true });
+    const skip = page.getByRole('button', { name: /^(Skip setup|Return to reader)$/ });
     await page.locator('.app').waitFor();
-    if (await skip.isVisible()) await skip.click();
+    if (await page.locator('.onboarding-rail').isVisible()) await skip.click();
     await localData();
     const retry = page.getByRole('button', { name: 'Retry archived PDF cleanup', exact: true });
     await retry.waitFor();

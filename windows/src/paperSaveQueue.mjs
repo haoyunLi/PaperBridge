@@ -1,4 +1,4 @@
-export function createPaperSaveQueue({ save, onState = () => {}, onSaved = () => {}, delay = 350, timers = globalThis }) {
+export function createPaperSaveQueue({ save, onState = () => {}, onSaved = () => {}, recoverFailedWrite = () => null, delay = 350, timers = globalThis }) {
   let timer = null;
   let pending = null;
   let failed = null;
@@ -26,8 +26,11 @@ export function createPaperSaveQueue({ save, onState = () => {}, onSaved = () =>
       }
     }, error => {
       if (request.revision === latestRevision) {
-        failed = request;
-        emit('error', error, request.revision);
+        // Only recover the newest failed write. An older rejection must not
+        // roll back a different model, a newer edit or another open paper.
+        const recovery = recoverFailedWrite(request.paper, error);
+        failed = recovery ? { ...request, paper: recovery.paper } : request;
+        emit('error', recovery?.error ?? error, request.revision);
       }
     });
     return chain;
