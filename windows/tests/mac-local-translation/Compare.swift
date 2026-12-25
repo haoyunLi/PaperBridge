@@ -88,6 +88,48 @@ struct CompareLocalTranslation {
     }
 
     @MainActor
+    static func compareParallelLookup(_ model: PaperReaderViewModel, sourceURL: URL, outputURL: URL) async throws {
+        let paragraphs = try JSONDecoder().decode([String].self, from: Data(contentsOf: sourceURL))
+        guard paragraphs.count == 6 else { throw CocoaError(.fileReadCorruptFile) }
+        let text = paragraphs.joined(separator: "\n\n")
+        model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
+            cleanedText: text, paragraphs: paragraphs, excludedReferenceParagraphs: [], referenceSectionTitle: nil))
+        model.settings = AppSettings()
+        model.settings.ollamaBaseURL = "http://127.0.0.1:11491"
+        model.translatePaper()
+        let deadline = Date().addingTimeInterval(900)
+        while model.isBusy && !model.isTranslatingParagraphs {
+            guard Date() < deadline else { throw CocoaError(.userCancelled) }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let sentence = paragraphs[3]
+        let range = (sentence as NSString).range(of: "current")
+        guard range.location != NSNotFound, model.isTranslatingParagraphs else { throw CocoaError(.fileReadCorruptFile) }
+        model.captureTextSelection(ReaderTextSelection(paragraphID: 4, side: .original, text: "current",
+            context: sentence, rangeLocation: range.location, rangeLength: range.length))
+        guard model.canLookupSelection else { throw CocoaError(.userCancelled) }
+        model.translateTextSelection()
+        guard model.isSelectionLookupBusy else { throw CocoaError(.userCancelled) }
+        model.cancelSelectionLookup()
+        let survived = model.isTranslatingParagraphs && !model.isSelectionLookupBusy
+        model.translateTextSelection()
+        while model.isSelectionLookupBusy {
+            guard Date() < deadline else { throw CocoaError(.userCancelled) }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let result = model.selectionTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parallel = model.isTranslatingParagraphs
+        model.translateTextSelection()
+        let cached = !model.isSelectionLookupBusy && model.selectionLookupStatus == "Using cached quick lookup."
+        try await waitForTranslation(model)
+        let translated = model.paragraphResults.filter { $0.status == .ok && !$0.translation.isEmpty }.map { $0.translation }
+        let report: [String: Any] = ["translation": result, "cancelKeptPaperRunning": survived,
+            "parallel": parallel, "cached": cached, "paragraphs": translated]
+        try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: outputURL, options: .atomic)
+        guard survived, cached, !result.isEmpty, translated.count == paragraphs.count else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    @MainActor
     static func compareParagraphReuse(_ model: PaperReaderViewModel, outputURL: URL) async throws {
         let text = "Researchers used an analytical balance to measure the mass of the dried sample. The result was twelve grams."
         model.applyLoadedPaper(PaperDocument(name: "Pasted Text", checksum: Hashing.sha256(text),
@@ -144,6 +186,10 @@ struct CompareLocalTranslation {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = PaperReaderViewModel(workspaceStore: WorkspaceStore(rootURL: root))
+        if arguments.count == 4 && arguments[1] == "--parallel-lookup" {
+            try await compareParallelLookup(model, sourceURL: URL(fileURLWithPath: arguments[2]), outputURL: URL(fileURLWithPath: arguments[3]))
+            return
+        }
         if arguments.count == 3 && arguments[1] == "--explanation-reuse" {
             try await compareExplanationReuse(model, outputURL: URL(fileURLWithPath: arguments[2]))
             return

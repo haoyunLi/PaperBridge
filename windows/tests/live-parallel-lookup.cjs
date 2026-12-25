@@ -10,14 +10,7 @@ const { defaults } = require('../electron/storage.cjs');
 
 const base = 'http://127.0.0.1:11434';
 const model = 'translategemma:4b';
-const source = [
-  'The solar panel supplied power to the temperature sensor. Researchers measured the temperature every hour. A backup battery kept the instrument running after sunset.',
-  'The efficiency increased from 12.5% to 14.8%. The study did not establish a causal relationship.',
-  'At 300 K, the mean voltage was 1.25 V. The difference was not statistically significant (p = 0.08).',
-  'The electrical current increased when the switch was closed. The voltage remained stable.',
-  'The dry mass of the sample was twelve grams. Researchers used an analytical balance for this measurement.',
-  'The confidence interval includes zero. The researchers did not find a significant difference between groups.'
-];
+const source = require('./mac-parity/parallel-lookup.json');
 
 async function waitForRequest(seen) {
   for (let i = 0; i < 300; i++) {
