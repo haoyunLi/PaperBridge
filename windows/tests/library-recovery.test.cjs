@@ -19,6 +19,44 @@ function paper(id, overrides = {}) {
     blocks: [{ id: 1, text: 'One', status: 'ok' }, { id: 2, text: 'Two', status: 'pending' }], ...overrides };
 }
 
+test('library counts the same translatable blocks as Reader and refreshes old progress without touching the paper', t => {
+  const root = workspace(t, 'paperbridge-library-progress-');
+  const id = 'c'.repeat(64);
+  const store = createStore(root);
+  const blocks = [
+    { id: 1, text: 'Body text', status: 'ok' },
+    { id: 2, text: 'Figure 1', resource: true, status: 'ok' },
+    { id: 3, text: 'References', heading: true },
+    { id: 4, text: '[1] Brown A. Paper. 2024.', status: 'ok' },
+    { id: 5, text: 'Methods', heading: true, status: 'pending' }
+  ];
+  store.savePaper(paper(id, { blocks }));
+  store.updateLibraryMetadata({ id, title: '实验记录', tags: ['文献'] });
+  const counts = entry => [entry.blockCount, entry.translatableCount, entry.translatedCount];
+  assert.deepEqual(counts(store.list()[0]), [5, 2, 1]);
+  const indexFile = path.join(root, 'library-index.json');
+  const bodyFile = path.join(root, 'papers', id + '.json');
+  const original = fs.readFileSync(bodyFile);
+  const index = JSON.parse(fs.readFileSync(indexFile));
+  // Simulate an existing installation with a matching paper revision and stale raw counts.
+  delete index.entries[id].referenceCoverageVersion;
+  delete index.entries[id].translatableCount;
+  index.entries[id].translatedCount = 3;
+  fs.writeFileSync(indexFile, JSON.stringify(index));
+  const [refreshed] = createStore(root).list();
+  assert.deepEqual(counts(refreshed), [5, 2, 1]);
+  assert.equal(refreshed.name, '实验记录');
+  assert.deepEqual(refreshed.tags, ['文献']);
+  assert.deepEqual(counts(JSON.parse(fs.readFileSync(indexFile)).entries[id]), [5, 2, 1]);
+  assert.deepEqual(fs.readFileSync(bodyFile), original);
+  assert.equal(fs.existsSync(bodyFile + '.backup'), false);
+  blocks[4].status = 'ok';
+  store.savePaper(paper(id, { blocks }));
+  assert.deepEqual(counts(createStore(root).list()[0]), [5, 2, 2]);
+  store.savePaper(paper(id, { blocks: [blocks[1]] }));
+  assert.deepEqual(counts(store.list()[0]), [1, 0, 0]);
+});
+
 test('resource ownership follows the saved document even if its library index is unwritable', t => {
   const root = workspace(t, 'paperbridge-library-assets-');
   const store = createStore(root);

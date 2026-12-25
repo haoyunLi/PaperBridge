@@ -140,6 +140,15 @@ async function run() {
     damaged.anchors[1].offset++;
     fs.writeFileSync(saved, JSON.stringify(edited));
     app = await launch(); page = await app.firstWindow();
+    await openWorkspaceView(page, 'Original');
+    // The highlight still has valid anchors. The note at the same location does not.
+    // Check the opening view before navigation has a chance to mark it for review.
+    const firstPart = damaged.anchors[0].text;
+    await page.waitForFunction(text => [...CSS.highlights.get('paperbridge-amber') || []]
+      .some(range => range.toString() === text), firstPart);
+    const underlined = await page.evaluate(() => [...CSS.highlights.get('paperbridge-note') || []].map(range => range.toString()));
+    assert.ok(underlined.includes(edited.pdfNotes.find(note => note.body === passages[0].name).anchors[0].text));
+    assert.ok(!underlined.includes(firstPart), 'Do not paint part of a note if another page no longer matches');
     await page.locator('.annotation-row').filter({ hasText: damaged.body }).getByRole('button').first().click();
     await page.waitForFunction(async ({ paperId, noteId }) => {
       const paper = await window.paperBridge.loadPaper(paperId);

@@ -9,6 +9,7 @@ import { aiServiceStatus } from './aiSettings.mjs';
 import { isMineruReady } from '../electron/mineru-readiness.mjs';
 import { savedStyleGuide } from '../electron/translation-style.mjs';
 import { countCharacters } from './sectionHeadings.mjs';
+import { PARSER_CHECK_DELAY } from './paperSettings.mjs';
 import './settings.css';
 
 const api = window.paperBridge;
@@ -35,6 +36,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
   const [section, setSection] = useState(taskSetup ? 'models' : initialSection);
   const [memoryCheck, setMemoryCheck] = useState(0);
   const [parserCheck, setParserCheck] = useState(0);
+  const parserPath = useRef(settings.mineruExecutable);
   const [parser, setParser] = useState(null);
   const [checkingParser, setCheckingParser] = useState(false);
   const [detecting, setDetecting] = useState(false);
@@ -43,7 +45,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
   const mounted = useRef(true);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const { models, ollamaError, pulling, cancelling, progress, message, error, name, onName,
+  const { models, ollamaError, ollamaStatus, refreshingModels, service, pulling, cancelling, progress, message, error, name, onName,
     onRefresh, onDownload, onCancel, onUse, onRecommendation } = modelTools;
   const { hardware, mineruRuntime, checking, onCheck, error: hardwareError } = hardwareTools;
   const locked = Boolean(busy || pulling);
@@ -55,13 +57,17 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
+    const pathChanged = parserPath.current !== settings.mineruExecutable;
+    parserPath.current = settings.mineruExecutable;
     if (section !== 'parsing') return;
     let current = true;
     setCheckingParser(true); setParser(null); setParserError('');
-    api.mineruStatus(settings.mineruExecutable, settings.mineruBackend).then(result => { if (current) setParser(result); })
-      .catch(cause => { if (current) setParserError(cause.message); })
-      .finally(() => { if (current) setCheckingParser(false); });
-    return () => { current = false; };
+    const timer = setTimeout(() => {
+      api.mineruStatus(settings.mineruExecutable, settings.mineruBackend).then(result => { if (current) setParser(result); })
+        .catch(cause => { if (current) setParserError(cause.message); })
+        .finally(() => { if (current) setCheckingParser(false); });
+    }, pathChanged ? PARSER_CHECK_DELAY : 0);
+    return () => { current = false; clearTimeout(timer); };
   }, [section, settings.mineruExecutable, settings.mineruBackend, parserCheck]);
 
   async function detectMineru() {
@@ -116,7 +122,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
           <div className="row"><button className="button outline" disabled={locked} onClick={onOnboarding}>Getting Started guide</button><button className="button blue" disabled={locked} onClick={onOpenSetup}><Download size={16} />Detect and install local AI</button></div>
           {ollamaError && <p className="settings-error">{ollamaError} Start Ollama or use local AI setup before downloading.</p>}
         </Group>
-        <SettingsModels settings={settings} models={models} hardware={hardware} busy={locked || Boolean(ollamaError)} pullProgress={progress} onUse={onUse} onDownload={onRecommendation} />
+        <SettingsModels settings={settings} models={models} hardware={hardware} busy={locked || ollamaStatus !== 'ready'} pullProgress={progress} onUse={onUse} onDownload={onRecommendation} />
       </>}
       {section === 'parsing' && <>
         <Group title="PDF parsing"><div className="settings-status-row"><div><strong>{checkingParser ? 'Checking MinerU…' : isMineruReady(parser) ? 'MinerU is ready' : parser?.compatible ? 'MinerU runtime check failed' : 'MinerU is unavailable'}</strong>
@@ -139,7 +145,13 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
         {taskSetup && <p className="settings-download-status" role="status">{taskSetup.message}</p>}
         <Group title="AI provider"><label>AI provider<select value={settings.aiProvider || 'ollama'} disabled={locked} onChange={event => onSettings({ aiProvider: event.target.value })}><option value="ollama">Ollama (Local)</option><option value="openai">OpenAI (Online)</option></select></label><p>Ollama is the default. OpenAI requires your own API key, explicit task models, and permission for each session. PaperBridge never switches providers automatically.</p></Group>
         {settings.aiProvider === 'openai' ? <OpenAISettings settings={settings} onSettings={onSettings} locked={locked} tools={openAITools} /> : <>
-        <Group title="Ollama"><fieldset disabled={locked}><label>Ollama URL<input value={settings.ollamaBaseURL} onChange={event => onSettings({ ollamaBaseURL: event.target.value })} /></label><button className="button outline" onClick={onRefresh}><RefreshCw size={15} />Refresh models</button></fieldset>{ollamaError && <p className="settings-error" role="alert">{ollamaError}</p>}</Group>
+        <Group title="Ollama"><fieldset disabled={locked}>
+          <label>Ollama URL<input value={settings.ollamaBaseURL} onChange={event => onSettings({ ollamaBaseURL: event.target.value })} /></label>
+          <div className="settings-status-row">
+            <p role="status" aria-label="Ollama connection">{ollamaStatus === 'unchecked' ? 'Checking Ollama…' : service.label}</p>
+            <button className="button outline" disabled={refreshingModels} aria-busy={refreshingModels} onClick={onRefresh}><RefreshCw size={15} />Refresh models</button>
+          </div>
+        </fieldset>{ollamaError && <p className="settings-error" role="alert">{ollamaError}</p>}</Group>
         <Group title="Task models"><fieldset disabled={locked}><div className="settings-grid">
           {[['translationModel', 'Translation model'], ['summaryModel', 'Summary model'], ['explainModel', 'Explanation model'], ['quickLookupModel', 'Quick lookup model']].map(([key, label]) => <label key={key}>{label}
             <select aria-label={label} value={settings[key] || ''} onChange={event => onSettings({ [key]: event.target.value })}>

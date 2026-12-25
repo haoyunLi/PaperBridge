@@ -162,6 +162,18 @@ export function referenceBlockIds(blocks) {
   return excludedBlockIds(blocks, referenceEntries(blocks));
 }
 
+// Reader, Overview and the persisted library must agree on which blocks count.
+export function translationProgress(blocks, references = referenceBlockIds(blocks)) {
+  let translatableCount = 0, translatedCount = 0, failedCount = 0;
+  for (const block of blocks) {
+    if (block.resource || references.has(block.id)) continue;
+    translatableCount++;
+    if (block.status === 'ok') translatedCount++;
+    if (block.status === 'failed') failedCount++;
+  }
+  return { translatableCount, translatedCount, failedCount };
+}
+
 function excludedBlockIds(blocks, entries) {
   const ids = new Set();
   let start = entries.findIndex(item => item.explicit);

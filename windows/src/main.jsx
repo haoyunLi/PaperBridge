@@ -16,15 +16,15 @@ import { findNumberedAuthorBlock } from './authorByline.mjs';
 import { openPdf, extractPdf, renderPagePng } from './pdf.mjs';
 import { omitClippedFigureText } from './pdfFigureText.mjs';
 import { rotatedSelectionContent, usesPageRotation, verticalSelectionContent, wholePdfPageText } from './pdfLayout.mjs';
-import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnchors, canRecheckPdfPageGap, resolvedPdfOffset, samePdfSelection, storedPdfAnchors, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
+import { isPdfScope, pdfAnnotationScope, validPdfSelection, pdfAnchorKey, pdfAnchors, pdfAnnotationPlan, canRecheckPdfPageGap, resolvedPdfOffset, samePdfSelection, storedPdfAnchors, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
 import { replaceHighlight, visibleHighlightSpans } from './highlightSpans.mjs';
 import { blockMarkdown, isMarkdownView, markdownAnnotationOffset, matchingTextOffset, paperArticleAnchorAvailable, paperArticleSource, paperPassageVisibility, paperUsesMarkdown, sameTextAnchor, sameViewAnchor, selectionOffsets, textAnchorAvailable, validTextSelection } from './markdownAnchors.mjs';
 import { blocksFromText, practiceParagraphs, readingMap, chunkText, isHeading, isPdfListing, pdfFootnoteMarker } from './text.mjs';
 import { translationSystem, selectionTranslationSystem, translationPrompt, selectionTranslationCacheVersion, selectionContext, selectedTermContext, spansCompleteSentences, selectionTranslationPrompt, termTranslationPrompt, strictSelectionTranslationPrompt, isLikelyOverexpandedSelection, includesUnselectedPercentage, explainPrompt, paragraphExplanationPrompt, summaryPrompt, mergeSummaryPrompt, summaryQuotePrompt, onlyProtectedMarkup, restoreMarkdown, markdownTranslationPrompt, omitInlineImageData, connectedTranslationPrompt } from './prompts.mjs';
 import { libraryLabel, referenceBlockIds, sectionRanges, overviewSectionIds, translationRangeIds, qualityIssues, summaryNeedsTextRefresh, markdownSummaryTextVersion, legacySummaryTextNotice, staleSummaryNotice, summarySourceBlocks, summarySourceBatches, validatedSummaryQuote, summaryQuoteMatch, parseSummaryClaims, summarySourceCandidates, claimsMarkdown, revalidateSummaryClaims, remapSummaryEvidence, reflowBlock, mergeBlocks, editedParagraphs } from './paper.mjs';
 import { analysisSourceText, anchorText, locateMineruPages, mineruPageMapVersion, protectStructuredMarkdown, pythonImportBeforeListing, readableMineruBlocks, restoreStructuredTranslations, usesSharedMarkdown, withSharedMarkdownTranslation } from './academicMarkdown.mjs';
-import { PARSER_SETTING_KEYS, TASK_SETTING_KEYS, snapshotPaperSettings, restorePaperSettings } from './paperSettings.mjs';
-import { referenceCoverageVersion, reviewSavedReferenceCoverage } from './references.mjs';
+import { PARSER_CHECK_DELAY, PARSER_SETTING_KEYS, TASK_SETTING_KEYS, snapshotPaperSettings, restorePaperSettings } from './paperSettings.mjs';
+import { referenceCoverageVersion, reviewSavedReferenceCoverage, translationProgress } from './references.mjs';
 import { compareExplanationMeasurements } from './explanationMeasurements.mjs';
 import { switchOutputSettings, switchReadingSource, migrateExplanations, cachedExplanation, explanationKey } from './outputCache.mjs';
 import { createUndoEntry, applyUndoEntry, recordUndoEntry, remainingUndoEntries, remapPositionAfterStructureChange } from './paperUndo.mjs';
@@ -495,7 +495,7 @@ function PdfSheet({ pdf, number, width, facsimile, textOnly = false, selectionOr
       }
       root.dataset.page = String(number);
       const text = visible.items.map(item => item.str || '').join('');
-      const status = { selectable: Boolean(text.trim()), copyText: wholePdfPageText(visible, page.view, page.rotate), eastAsian: eastAsianLetter.test(text), rotatedReading, taggedBidi,
+      const status = { anchorText: root.textContent, selectable: Boolean(text.trim()), copyText: wholePdfPageText(visible, page.view, page.rotate), eastAsian: eastAsianLetter.test(text), rotatedReading, taggedBidi,
         verticalCjk: visible.items.some(item => item.dir === 'ttb' && eastAsianLetter.test(item.str)) };
       finishedLayer.current = { pdf, number, selectionOrder, textLayer, status };
       setRendered(true);
@@ -603,6 +603,9 @@ function PdfView({ paper, scope, pageNumber, position, restoreToken, annotations
   const selectLast = pdfAnchors(pinned).at(-1)?.page ?? selectFirst;
   const onSize = useCallback((number, ratio) => setSizes(current => current[number] === ratio ? current : { ...current, [number]: ratio }), []);
   const onReady = useCallback((number, status) => setStatuses(current => ({ ...current, [number]: status })), []);
+  // Do not turn an offscreen read error into a permanent navigation failure.
+  // Opening that page or its annotation will mount the sheet normally and retry.
+  const onCheckReady = useCallback((number, status) => onReady(number, typeof status === 'string' ? { unreadable: true } : status), [onReady]);
 
   useLayoutEffect(() => {
     const host = scroller.current;
@@ -858,6 +861,10 @@ function PdfView({ paper, scope, pageNumber, position, restoreToken, annotations
   const [start, end] = visible;
   const dragStart = dragPage == null ? Infinity : Math.min(dragPage, start);
   const dragEnd = dragPage == null ? 0 : Math.max(dragPage, end);
+  const isNearby = number => number === currentPage || number >= start - 1 && number <= end + 1;
+  const isMounted = number => isNearby(number) || number <= selectThrough ||
+    number >= dragStart && number <= dragEnd || number >= selectFirst && number <= selectLast;
+  const { paintable, checkPage } = pdfAnnotationPlan(annotations, pdf?.numPages, statuses, isMounted);
   if (paper?.type !== 'pdf') return <Empty title="No original PDF" body="This document was created from pasted text." />;
   const needsOCR = pageStatus?.selectable === false;
   const coverage = needsOCR ? ocrCoverageForPage(paper, currentPage) : null;
@@ -889,10 +896,10 @@ function PdfView({ paper, scope, pageNumber, position, restoreToken, annotations
       }} onMouseUp={capture}>
       {width > 0 && Array.from({ length: pdf.numPages }, (_, index) => {
         const number = index + 1;
-        const nearby = number === currentPage || number >= start - 1 && number <= end + 1;
-        const mounted = nearby || number <= selectThrough || number >= dragStart && number <= dragEnd || number >= selectFirst && number <= selectLast;
         return <div className="pdf-page-slot" data-pdf-page={number} key={number} style={{ width, minHeight: width * (sizes[number] || 1.294) }}>
-          {mounted && <PdfSheet pdf={pdf} number={number} width={width} textOnly={!nearby} selectionOrder={paper.pdfTaggedReadingOrder ? 'tagged' : paper.pdfRotatedReadingOrder ? 'page' : paper.pdfVerticalReadingOrder ? 'vertical' : null} annotations={annotations} onSize={onSize} onReady={onReady} onFollowLink={followLink} />}
+          {(isMounted(number) || number === checkPage) && <PdfSheet pdf={pdf} number={number} width={width} textOnly={!isNearby(number)}
+            selectionOrder={paper.pdfTaggedReadingOrder ? 'tagged' : paper.pdfRotatedReadingOrder ? 'page' : paper.pdfVerticalReadingOrder ? 'vertical' : null}
+            annotations={paintable} onSize={onSize} onReady={number === checkPage ? onCheckReady : onReady} onFollowLink={followLink} />}
         </div>;
       })}
     </div>}
@@ -1136,7 +1143,7 @@ function LibraryView({ entries, query, setQuery, loadPaper, setModal, busy, onEd
     {persistenceWarning && <div role="alert"><Notice tone="error">{persistenceWarning}</Notice></div>}
     <input aria-label="Search titles and tags" placeholder="Search titles and tags" value={query} onChange={event => setQuery(event.target.value)} />
     {items.map((item, index) => <div className="library-entry" key={item.id} data-library-id={item.id} data-workspace-available={item.workspaceAvailable !== false}>
-      <button className="modal-list-row" disabled={busy || opening} onClick={() => openItem(item.id)}><BookOpen size={17} /><span><b>{item.name}</b><small>{item.workspaceAvailable === false ? 'Saved workspace unavailable · Reimport the original' : `${item.translatedCount ?? 0}/${item.blockCount} translated`}{item.lastOpened ? ` · Opened ${new Date(item.lastOpened).toLocaleDateString()}` : ''}{item.tags?.length ? ` · ${item.tags.join(', ')}` : ''}</small></span></button>
+      <button className="modal-list-row" disabled={busy || opening} onClick={() => openItem(item.id)}><BookOpen size={17} /><span><b>{item.name}</b><small>{item.workspaceAvailable === false ? 'Saved workspace unavailable · Reimport the original' : `${item.translatedCount ?? 0}/${item.translatableCount ?? item.blockCount} translated`}{item.lastOpened ? ` · Opened ${new Date(item.lastOpened).toLocaleDateString()}` : ''}{item.tags?.length ? ` · ${item.tags.join(', ')}` : ''}</small></span></button>
       <button className="icon-button" aria-label={`Edit label for ${item.name}`} onClick={event => onEditLabel(item, index, event.currentTarget.closest('.modal-body').scrollTop)}><Pencil size={16} /></button>
     </div>)}
     {!items.length && <p>{query ? 'No matching papers. Try another title or tag.' : 'No saved papers. Open a PDF or paste text to begin.'}</p>}
@@ -1894,13 +1901,15 @@ function App() {
     }
     const next = { ...previous, ...change };
     if (change.aiProvider !== undefined && change.aiProvider !== previous.aiProvider) {
+      modelRefreshId.current++;
+      setRefreshingModels(false);
       api.setOpenAIConsent(false).catch(() => {});
       setOpenAIState(current => ({ ...current, consent: false, status: change.aiProvider === 'openai' ? 'OpenAI is selected but paused until you allow this session.' : 'Using local Ollama.', error: '' }));
     }
     if (change.ollamaBaseURL !== undefined && change.ollamaBaseURL !== previous.ollamaBaseURL) {
       modelRefreshId.current++;
       setRefreshingModels(false);
-      setModels([]); setOllamaStatus('unchecked'); setOllamaError('Refresh models to check this local endpoint.');
+      setModels([]); setOllamaStatus('unchecked'); setOllamaError('');
     }
     settingsRef.current = next; setSettings(next);
     if (paperRef.current && changedKeys.length) {
@@ -2241,6 +2250,8 @@ function App() {
     }
   }
   const refreshModels = async config => {
+    // A previous paper's background download must not supersede a newer endpoint check.
+    if (settingsRef.current?.ollamaBaseURL !== config.ollamaBaseURL) return { models: [], ollamaStatus: 'unchecked' };
     const requestId = ++modelRefreshId.current;
     const isCurrent = () => requestId === modelRefreshId.current && settingsRef.current?.ollamaBaseURL === config.ollamaBaseURL;
     setRefreshingModels(true);
@@ -2255,6 +2266,14 @@ function App() {
       if (isCurrent()) setRefreshingModels(false);
     }
   };
+  useEffect(() => {
+    if (!ready || settings.aiProvider === 'openai' || refreshingModels || ollamaStatus !== 'unchecked') return;
+    const previous = modelRefreshId.current;
+    const timer = setTimeout(() => {
+      if (previous === modelRefreshId.current) void refreshModels(settingsRef.current);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [ready, settings?.ollamaBaseURL, settings?.aiProvider, refreshingModels, ollamaStatus]);
   async function refreshOpenAIKeyStatus() {
     try {
       const result = await api.openAIKeyStatus();
@@ -2358,7 +2377,7 @@ function App() {
   useEffect(() => {
     if (!ready) return;
     setMineruRuntime(null);
-    const timer = setTimeout(checkHardware, 250);
+    const timer = setTimeout(checkHardware, PARSER_CHECK_DELAY);
     return () => { clearTimeout(timer); hardwareCheckId.current++; };
   }, [ready, settings?.mineruExecutable, settings?.mineruBackend]);
   useEffect(() => {
@@ -3368,17 +3387,21 @@ function App() {
         setBusy({ label: `Summarizing part ${i + 1} of ${batches.length}` }); setProgress({ done: i, total: batches.length + 1 });
         const response = await generate(summaryModel, summaryPrompt(batch, config.sourceLanguage), system, token, 'json');
         const partial = parseSummaryClaims(response, batch);
-        const candidates = summarySourceCandidates(response, batch);
-        for (const [index, claim] of partial.entries()) {
-          if (claim.sources.length) continue;
-          const excerpts = batch.filter(block => candidates[index]?.includes(block.id));
-          for (const { id, text } of excerpts) {
-            const answer = await generate(summaryModel, summaryQuotePrompt(claim.text, id, text), 'Select only an exact supporting quote from the supplied passage, or return NONE.', token);
-            const candidate = answer.trim();
-            const quote = validatedSummaryQuote(text, candidate) ?? validatedSummaryQuote(text, candidate.replace(/^["“‘]|["”’]$/g, ''));
-            if (quote !== null) {
-              claim.sources = [{ paragraphID: id, quote }];
-              break;
+        // Recover missing quotes locally only. A bad citation must not trigger
+        // extra billable requests or send the same passages online again.
+        if (config.aiProvider === 'ollama') {
+          const candidates = summarySourceCandidates(response, batch);
+          for (const [index, claim] of partial.entries()) {
+            if (claim.sources.length) continue;
+            const excerpts = batch.filter(block => candidates[index]?.includes(block.id));
+            for (const { id, text } of excerpts) {
+              const answer = await generate(summaryModel, summaryQuotePrompt(claim.text, id, text), 'Select only an exact supporting quote from the supplied passage, or return NONE.', token);
+              const candidate = answer.trim();
+              const quote = validatedSummaryQuote(text, candidate) ?? validatedSummaryQuote(text, candidate.replace(/^["“‘]|["”’]$/g, ''));
+              if (quote !== null) {
+                claim.sources = [{ paragraphID: id, quote }];
+                break;
+              }
             }
           }
         }
@@ -4263,9 +4286,8 @@ function App() {
   const filteredLibrary = useMemo(() => filterLibraryEntries(library, librarySearch), [library, librarySearch]);
   const visibleBlocks = useMemo(() => filteredReaderBlocks(paper?.blocks || [], search), [paper?.blocks, search]);
   const paragraphExplanation = cachedExplanation(paper, activeBlock, explanationLanguage, settings);
-  const translatedCount = paper?.blocks.filter(block => block.status === 'ok' && !block.resource && !referenceIDs.has(block.id)).length || 0;
-  const failedCount = paper?.blocks.filter(block => block.status === 'failed' && !block.resource && !referenceIDs.has(block.id)).length || 0;
-  const translatableCount = paper?.blocks.filter(block => !block.resource && !referenceIDs.has(block.id)).length || 0;
+  const { translatableCount, translatedCount, failedCount } = useMemo(
+    () => translationProgress(paper?.blocks || [], referenceIDs), [paper?.blocks, referenceIDs]);
   const canSummarize = useMemo(() => summarySourceBlocks(paper?.blocks || []).length > 0, [paper?.blocks]);
   const activeSelectionHighlights = selectionHighlights(paper, selection);
   const activeHighlightColor = activeSelectionHighlights.length ? displayHighlightColor(activeSelectionHighlights[0].color) : '';
@@ -4590,7 +4612,7 @@ function App() {
         taskSetup={taskSetup} onChooseModels={() => openSettings(taskSetup)} />}
       {modal === 'settings' && <SettingsPanel key={taskSetup ? 'task' : `manual-${settingsSection}`} initialSection={settingsSection} settings={settings} onSettings={updateSettings} languages={languages} busy={Boolean(busy)} taskSetup={taskSetup}
         onOnboarding={openOnboarding} onOpenSetup={() => openSetup()} onClearData={() => setModal('clearData')} archiveCleanup={archiveCleanup} onRetryArchiveCleanup={retryArchiveCleanup}
-        modelTools={{ models, ollamaError, pulling, cancelling: cancellingPull, progress: pullProgress, message: modelDownloadMessage, error: modelDownloadError,
+        modelTools={{ models, ollamaError, ollamaStatus, refreshingModels, service, pulling, cancelling: cancellingPull, progress: pullProgress, message: modelDownloadMessage, error: modelDownloadError,
           name: pullModel, onName: setPullModel, onRefresh: () => refreshModels(settingsRef.current), onDownload: downloadModel, onCancel: cancelModelDownload,
           onUse: useRecommendedModel, onRecommendation: model => { setPullModel(model.id); downloadModel(model.id, model); } }}
         openAITools={{ ...openAIState, onKeyStatus: refreshOpenAIKeyStatus, onSaveKey: saveOpenAIKey, onRemoveKey: removeOpenAIKey, onConsent: setOpenAIConsent, onRefresh: refreshOpenAIModels }}

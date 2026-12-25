@@ -177,6 +177,11 @@ async function run() {
       JSON.stringify(note.anchors?.map(anchor => anchor.page)) === JSON.stringify(pages)), { id, pages: anchorPages });
     await app.close(); app = await launch(); page = await app.firstWindow();
     await openWorkspaceView(page, 'Original');
+    if (notebook) {
+      await page.waitForFunction(() => CSS.highlights.get('paperbridge-note')?.size > 0, null, { timeout: 60000 });
+      assert.ok(await host().locator('.textLayer').count() <= 6, 'Reopening a 125-page note should not pin all pages');
+      assert.ok(await page.evaluate(() => getSelection().isCollapsed), 'Verifying notes should not select the document');
+    }
     await page.locator('.annotation-row').filter({ hasText: 'Whole document reviewed.' }).locator('.annotation-navigate').click();
     await page.waitForFunction(count => {
       const selection = getSelection();

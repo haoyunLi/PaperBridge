@@ -16,11 +16,10 @@ async function waitFor(predicate, label, timeout = 10000) {
 
 async function run() {
   const root = path.resolve(__dirname, '..');
-  const artifacts = path.join(root, 'test-artifacts');
-  const workspace = path.join(artifacts, 'settings-models-workspace');
-  if (!workspace.startsWith(artifacts + path.sep)) throw new Error('Unexpected settings model test workspace');
-  fs.mkdirSync(artifacts, { recursive: true });
-  fs.rmSync(workspace, { recursive: true, force: true });
+  const parent = path.join(root, 'test-artifacts');
+  fs.mkdirSync(parent, { recursive: true });
+  const artifacts = fs.mkdtempSync(path.join(parent, 'settings-models-'));
+  const workspace = path.join(artifacts, 'workspace');
   fs.mkdirSync(workspace, { recursive: true });
   const settingsFile = path.join(workspace, 'settings.json');
   const saved = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
@@ -36,10 +35,14 @@ async function run() {
   ];
   const pulls = [];
   let invalidInventory = false;
+  let inventoryRequests = 0;
+  const pendingInventoryB = [];
+  let holdInventoryB = false;
   const errors = [];
   const viewports = [];
   const ollama = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/api/tags') inventoryRequests++;
     if (request.url === '/api/tags' && invalidInventory) return response.end('<html>Local proxy is starting</html>');
     if (request.url === '/api/tags') return response.end(JSON.stringify({ models: [...installed].map(model => ({ model })) }));
     if (request.url === '/api/ps') {
@@ -61,6 +64,7 @@ async function run() {
   await new Promise(resolve => ollama.listen(0, '127.0.0.1', resolve));
   const ollamaB = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/api/tags' && holdInventoryB) { pendingInventoryB.push(response); return; }
     if (request.url === '/api/tags') return response.end(JSON.stringify({ models: [{ model: endpointBModel }] }));
     if (request.url === '/api/ps') return response.end(JSON.stringify({ models: [] }));
     response.statusCode = 404; response.end('{}');
@@ -196,7 +200,10 @@ async function run() {
     assert.deepEqual(assistants(saved()), [specialist, 'translategemma:4b', 'paperbridge-missing-model:1b']);
     invalidInventory = false;
     await clickTab('Models');
+    const connection = () => page.getByRole('status', { name: 'Ollama connection', exact: true });
+    await connection().filter({ hasText: 'Ollama unavailable' }).waitFor();
     await page.getByRole('button', { name: 'Refresh models', exact: true }).click();
+    await connection().filter({ hasText: 'Ollama ready' }).waitFor();
     await clickTab('Local AI');
     await card('translategemma:12b').getByRole('button', { name: 'Use model', exact: true }).click();
     await waitFor(() => saved().translationModel === 'translategemma:12b' && assistants(saved()).join('|') === [specialist, 'translategemma:12b', 'translategemma:12b'].join('|'), 'translation download applies only following/missing assistant roles');
@@ -258,8 +265,36 @@ async function run() {
     await pastePaper('Abstract\n\nSettings model task B.\n\nConclusion', 3);
     await openSettings();
     await clickTab('Models');
-    await page.getByLabel('Ollama URL').fill(endpointB);
-    await page.getByRole('button', { name: 'Refresh models', exact: true }).click();
+    const url = page.getByLabel('Ollama URL');
+    const refresh = page.getByRole('button', { name: 'Refresh models', exact: true });
+    const provider = page.getByLabel('AI provider');
+    const endpointA = await url.inputValue();
+    const beforeEditing = inventoryRequests;
+    holdInventoryB = true;
+    await url.fill(endpointB);
+    await url.fill(endpointA);
+    await url.fill(endpointB);
+    await waitFor(() => pendingInventoryB.length === 1, 'automatic model check for the final URL');
+    assert.equal(inventoryRequests, beforeEditing, 'An intermediate URL must not be checked');
+    assert.equal(await refresh.isDisabled(), true);
+    assert.equal(await connection().innerText(), 'Checking Ollama…');
+    await provider.selectOption('openai');
+    pendingInventoryB[0].end(JSON.stringify({ models: [{ model: 'stale-provider:1b' }] }));
+    await provider.selectOption('ollama');
+    await waitFor(() => pendingInventoryB.length === 2, 'resume checking the local endpoint after switching back');
+    await url.fill(endpointA);
+    await refresh.click();
+    await connection().filter({ hasText: 'Ollama ready' }).waitFor();
+    pendingInventoryB[1].end(JSON.stringify({ models: [{ model: 'stale-endpoint:1b' }] }));
+    // Wait past the automatic refresh window to verify the manual request replaced it.
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(inventoryRequests, beforeEditing + 1);
+    const modelNames = await page.getByLabel('Translation model').locator('option').allTextContents();
+    assert.ok(modelNames.includes(specialist));
+    assert.ok(!modelNames.some(name => name.startsWith('stale-')));
+    holdInventoryB = false;
+    await url.fill(endpointB);
+    await connection().filter({ hasText: 'Ollama ready' }).waitFor();
     for (const label of ['Translation model', 'Summary model', 'Explanation model', 'Quick lookup model']) await page.getByLabel(label).selectOption(endpointBModel);
     await waitFor(() => saved().ollamaBaseURL === endpointB && saved().translationModel === endpointBModel && assistants(saved()).every(model => model === endpointBModel), 'paper B endpoint and roles');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();

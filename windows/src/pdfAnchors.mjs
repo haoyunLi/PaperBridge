@@ -24,6 +24,29 @@ export function resolvedPdfOffset(item, anchor, pageText) {
   return first >= 0 && first === pageText.lastIndexOf(text) ? first : null;
 }
 
+// A PDFKit selection is all-or-nothing across pages. Only check annotations
+// in view, and request at most one extra text layer at a time for distant anchors.
+export function pdfAnnotationPlan(items, pageCount, statuses, isMounted) {
+  let checkPage;
+  const paintable = items.filter(item => {
+    if (!item || item.needsReview) return false;
+    const anchors = pdfAnchors(item);
+    if (anchors.length <= 1) return anchors.length === 1;
+    if (item.page !== anchors[0].page || !anchors.some(anchor => isMounted(anchor.page))) return false;
+    let previous = 0;
+    for (const anchor of anchors) {
+      const { page } = anchor;
+      if (!Number.isSafeInteger(page) || page <= previous || page > pageCount) return false;
+      previous = page;
+      const status = statuses[page];
+      if (!status && !isMounted(page)) checkPage ??= page;
+      if (typeof status?.anchorText !== 'string' || resolvedPdfOffset(item, anchor, status.anchorText) === null) return false;
+    }
+    return true;
+  });
+  return { paintable: paintable.length === items.length ? items : paintable, checkPage };
+}
+
 export function pdfAnchorKey(item) {
   return pdfAnchors(item).map(({ page, offset, text }) => [page, offset, text]);
 }

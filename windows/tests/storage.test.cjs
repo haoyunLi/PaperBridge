@@ -17,6 +17,71 @@ function temporaryWorkspace(t, prefix) {
   return root;
 }
 
+test('settings, glossary and recent papers recover valid backups and never replace them with malformed records', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-recover-metadata-');
+  const store = createStore(root);
+  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  for (const id of [first, second]) store.savePaper({ id, blocks: [] });
+  const settings = { translationModel: 'local:4b', autoCheckUpdates: false, lineHeight: 1.6 };
+  const glossary = [{ source: 'current', target: '电流' }];
+  const opened = '2026-01-02T03:04:05.000Z';
+  const recent = { id: first, openedAt: { [first]: opened } };
+  const write = (name, value) => fs.writeFileSync(path.join(root, name), JSON.stringify(value));
+  const backup = name => JSON.parse(fs.readFileSync(path.join(root, name + '.backup')));
+  write('settings.json.backup', settings);
+  write('glossary.json.backup', glossary);
+  write('last-paper.json.backup', recent);
+  for (const [badSettings, badTerms, badRecent] of [
+    [[], {}, null],
+    [{ translationModel: 4 }, [{ source: 'invalid', target: 7 }], { id: 'not a checksum' }],
+    [{ setupComponents: [] }, [null, ...glossary], { id: second, openedAt: [] }]
+  ]) {
+    write('settings.json', badSettings);
+    write('glossary.json', badTerms);
+    write('last-paper.json', badRecent);
+    const reopened = createStore(root);
+    const state = bootstrapSnapshot(reopened, 'test');
+    assert.equal(state.settings.translationModel, settings.translationModel);
+    assert.equal(state.settings.autoCheckUpdates, false);
+    assert.equal(state.settings.lineHeight, 1.6);
+    assert.deepEqual(state.glossary, glossary);
+    assert.equal(state.lastPaperId, first);
+    assert.equal(state.library[0].lastOpened, opened);
+    assert.equal(reopened.lastPaperId(), first);
+    reopened.saveSettings({ ...state.settings, translationModel: 'new:4b' });
+    reopened.saveGlossary([...glossary, { source: 'voltage', target: '电压' }]);
+    reopened.markPaperOpened(second);
+    assert.equal(reopened.lastPaperId(), second);
+    assert.equal(reopened.list().find(entry => entry.id === first).lastOpened, opened);
+    assert.deepEqual(backup('settings.json'), settings);
+    assert.deepEqual(backup('glossary.json'), glossary);
+    assert.deepEqual(backup('last-paper.json'), recent);
+  }
+});
+
+test('partial records without a usable backup preserve readable values and a repeated save keeps the previous version', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-partial-records-');
+  const store = createStore(root);
+  const term = { source: 'signal', target: '信号' };
+  const file = path.join(root, 'glossary.json');
+  fs.writeFileSync(file, JSON.stringify([term, { source: 'no target' }]));
+  fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ sourceLanguage: 'Japanese', translationModel: [] }));
+  const id = 'e'.repeat(64);
+  store.savePaper({ id, blocks: [] });
+  fs.writeFileSync(path.join(root, 'last-paper.json'), JSON.stringify({ id, openedAt: 'damaged' }));
+  assert.equal(store.lastPaperId(), id);
+  assert.deepEqual(store.glossary(), [term]);
+  assert.equal(store.settings().sourceLanguage, 'Japanese');
+  assert.equal(store.settings().translationModel, 'translategemma:4b');
+  assert.throws(() => store.saveGlossary([null]), /Invalid terminology list/);
+  store.saveGlossary([term]);
+  const revised = [{ ...term, target: '信号量' }];
+  store.saveGlossary(revised);
+  store.saveGlossary(revised);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file + '.backup')), [term]);
+  assert.deepEqual(createStore(root).glossary(), revised);
+});
+
 test('a Windows sharing violation preserves the paper and a brief lock clears within one save', { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
   const root = temporaryWorkspace(t, 'paperbridge-save-lock-');
   const store = createStore(root);

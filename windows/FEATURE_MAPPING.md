@@ -9,6 +9,11 @@
 | [翻译过程中查询选区](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/PaperReaderViewModel+Selection.swift#L307-L343) | 在阅读器和浮动工具栏查词或解释，换选区取消旧查询。停止正文翻译与取消查词彼此独立。 | [两种取消顺序、缓存及重开](tests/reader-review-e2e.cjs) · [本机并行查词](tests/live-parallel-lookup.cjs) |
 | [正文和摘要复用相同译文](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/PaperReaderViewModel.swift#L1919-L1943) | 同一请求可复用成功译文，摘要中重复出现的主张仍各自保留编号和证据，模型改变后重新翻译。 | [模型请求计数和引文](tests/summary-e2e.cjs) |
 | [查看并撤销云端授权](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Views/SettingsView.swift#L148-L168) | 在任意设置页查看 AI 服务状态并撤销 OpenAI 授权，同时取消进行中的请求。本地数据页提供隐私说明和文档入口。 | [本地模拟在线请求](tests/openai-settings-e2e.cjs) · [官方链接](tests/official-links-e2e.cjs) |
+| [切换本机服务地址](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/PaperReaderViewModel.swift#L708-L719) | 0.2.163 在结束输入 500 毫秒后自动检测模型，显示连接状态。手动刷新、切换地址或切换服务会使旧请求失效。MinerU 路径也在停止输入后才检查。 | [端点切换](tests/settings-models-e2e.cjs) · [真实本地服务](tests/live-local-endpoint.cjs) · [解析器](tests/mineru-detect-e2e.cjs) |
+| [阅读跨页标注](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Views/PDFDocumentView.swift#L188-L206) | 0.2.163 在绘制前检查标注对应的每段原文。某页失效时保留笔记，隐藏整条划线，其他有效高亮仍显示。 | [失效定位](tests/long-pdf-selection-e2e.cjs) · [跨页选择](tests/pdf-select-all-e2e.cjs) |
+| [资料库翻译进度](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/WorkspaceStore.swift#L150-L151) | 0.2.163 用可翻译段落作为分母，排除资源和参考文献。旧论文自动重算，保留标签及阅读记录。 | [资料库迁移](tests/library-recovery.test.cjs) · [桌面计数](tests/last-opened-e2e.cjs) |
+| [从备份恢复](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/WorkspaceStore.swift#L229-L252) | 0.2.163 在设置、术语和最近论文的主文件格式有效而字段类型错误时优先读取完整备份。重新保存不会用损坏记录覆盖备份。 | [旧格式和损坏数据](tests/storage.test.cjs) |
+| [摘要引文核实](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/SummaryEvidence.swift#L64-L73) | 0.2.163 在线摘要只链接能与原文核对的引文，无效引文不触发额外云端补查。分批、合并和翻译仍会各自生成请求。Ollama 可在本机补查。 | [在线模拟请求计数](tests/openai-settings-e2e.cjs) · [本地引文补查](tests/summary-e2e.cjs) |
 
 | 剩余项目 | 已实测 | 仍待验证或完成 |
 | --- | --- | --- |

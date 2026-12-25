@@ -6,6 +6,14 @@
 
 在 0.2.162 打包版翻译六段英文时，选中第四段电学句子中的 current。取消查词，再按 Ctrl+Shift+T 得到「电流」，此时正文仍在翻译。再次点击查词，命中缓存。真实 Ollama 共收到两次选区请求，包括已取消的第一次。报告模型占用显存 2,875,656,764 字节。正文译文保留 300 K、1.25 V 和 p = 0.08，关闭再打开后六段译文逐字一致。[复测脚本](tests/live-parallel-lookup.cjs) 通过 `npm run test:live-parallel-lookup` 运行，需要已安装并启动本机 Ollama 以及 `translategemma:4b`。设置 `PAPERBRIDGE_TEST_EXECUTABLE` 可指定解包后的程序。
 
+## 2026-12-25 · 解析器切换、跨页翻译与恢复
+
+在 0.2.163 打包版用同一张光谱扫描件比较两种方式。RX 7800 XT 的 Auto 选择 DirectML，耗时 12.636 秒。兼容模式使用 CPU，耗时 11.287 秒。两次识别文本相同。耗时包括启动解析器，这个单页样本不足以判断长论文的相对速度。[设备切换](tests/live-ocr-device-switch.cjs)
+
+- 中途取消实际 OCR 后没有残留子进程，原论文和源文件都保持不变。导入 2 页 ResNet 扫描件时故意使资料库索引写入失败，重新加载窗口并重开后，29 个内容块、页码映射和 6 个资源文件均保留，资源和原 PDF 逐字节核验通过。[取消](tests/live-ocr-cancel.cjs) · [恢复](tests/live-ocr-save-recovery.cjs)
+- 对 BERT 的两页扫描件跨页重建段落，保留 TriviaQA 与 0.1–0.4 F1。分别从该段跳转到原 PDF 两页，再返回查看译文。模型曾将 ensemble system 译成「组装系统」。将同一段粘贴到新论文，保存 ensembling、ensemble system 和 finetuning data 三个术语，重译后采用「模型集成」「集成系统」「微调数据」。重启后保存的结果不变。[跨页翻译](tests/live-ocr-continuation.cjs) · [术语操作](tests/terminology-e2e.cjs)
+- 在设置中修改 Ollama 路径，不点刷新。实际 HTTPS 本地代理收到模型清单请求，4B 完成翻译，重启保留结果。[本机端点](tests/live-local-endpoint.cjs)
+
 ## 用原文核对段落解释
 
 原生 Mac 1.10.0 在同一个段落依次用英文解释、重复解释、改用简体中文、切回英文，真实 4B 模型共收到两次请求。Windows 0.2.158 仅前两次点击就发出两次请求。0.2.159 用原文、解释语言、服务和模型确定能否复用；单独的「Generate new explanation」可以重新生成。对已保存的在线解释，关闭本次云端授权后仍可查看。[Mac 操作与模型计数](https://github.com/haoyunLi/PaperBridge/actions/runs/46157540435) · [段落操作回归](tests/reader-actions-e2e.cjs) · [在线权限回归](tests/openai-settings-e2e.cjs)

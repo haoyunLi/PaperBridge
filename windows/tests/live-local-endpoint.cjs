@@ -30,8 +30,8 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Models', exact: true }).click();
     await page.getByLabel('Ollama URL', { exact: true }).fill(proxy.url);
-    await page.getByRole('button', { name: 'Refresh models', exact: true }).click();
-    await page.waitForFunction(async url => (await window.paperBridge.listModels(url)).includes('translategemma:4b'), proxy.url);
+    await page.getByRole('status', { name: 'Ollama connection', exact: true }).filter({ hasText: 'Ollama ready' }).waitFor();
+    assert.ok(proxy.routes.has('/papers/local/api/tags'), 'Editing the endpoint should refresh the model list automatically');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await openPasteText(page);
     await page.locator('.paste-area').fill('The solar panel supplied power to the temperature sensor. The researchers recorded the temperature every hour.');

@@ -24,6 +24,29 @@ test('cross-page notes retain exact ranges and validate every selected page', as
   assert.equal(validNoteSelection(paper, mismatch), false);
   assert.equal(applySelectionNote(saved, mismatch, 'must not replace'), saved);
 });
+
+test('cross-page paint waits for every anchor without reading unrelated or failed pages repeatedly', async () => {
+  const { pdfAnnotationPlan } = await import('../src/pdfAnchors.mjs');
+  const anchors = [{ page: 2, offset: 1, text: 'a' }, { page: 5, offset: 0, text: 'b' }, { page: 6, offset: 0, text: 'c' }];
+  const note = { page: 2, anchors, body: 'checked' };
+  const highlight = { page: 2, anchors, color: 'coral' };
+  const single = { page: 2, offset: 1, text: 'a', body: 'independent' };
+  const items = [single, note, highlight];
+  const statuses = { 2: { anchorText: 'Aa' } };
+  const plan = (page = 2) => pdfAnnotationPlan(items, 6, statuses, number => number === page);
+  assert.deepEqual(plan(1), { paintable: [single], checkPage: undefined });
+  assert.deepEqual(plan(), { paintable: [single], checkPage: 5 });
+  statuses[5] = { unreadable: true };
+  assert.deepEqual(plan(), { paintable: [single], checkPage: undefined });
+  statuses[5] = { anchorText: 'b' };
+  assert.deepEqual(plan(), { paintable: [single], checkPage: 6 });
+  statuses[6] = { anchorText: 'completed' };
+  assert.deepEqual(plan(), { paintable: items, checkPage: undefined });
+  statuses[6] = { anchorText: 'damaged' };
+  assert.deepEqual(plan(), { paintable: [single], checkPage: undefined });
+  assert.equal(note.needsReview, undefined);
+});
+
 const annotations = import('../src/noteAnnotations.mjs');
 
 const basePaper = () => ({

@@ -57,9 +57,17 @@ async function run() {
     assert.match(explanation, /river bank eroded/);
     assert.doesNotMatch(explanation, /issued loans/);
     await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
-    await page.locator('#block-2 .source-text').evaluate(element => {
+    await inspector.waitFor({ state: 'hidden' });
+    await page.locator('#block-2 .source-text').evaluate(async element => {
+      // The last word in block 3 is several screens below block 2. Selecting an
+      // offscreen range lets a pending resize scroll legitimately hide the card.
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const range = document.createRange();
       range.selectNodeContents(element);
+      const bounds = range.getBoundingClientRect();
+      const viewport = element.closest('.main-scroll').getBoundingClientRect();
+      if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) throw Error('Quote outside the reading viewport');
       const selected = window.getSelection();
       selected.removeAllRanges();
       selected.addRange(range);
@@ -75,6 +83,7 @@ async function run() {
       await openWorkspaceView(page, reader ? 'Reader' : 'Overview');
       const host = reader ? page.locator('#block-1 ' + (sample.side === 'original' ? '.source-text' : '.translation-text')) :
         page.locator('[data-view-scope="' + sample.scope + '"] [data-markdown-host]');
+      await host.scrollIntoViewIfNeeded();
       await host.evaluate((surface, quote) => {
         const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -120,6 +129,10 @@ async function run() {
     const exported = fs.readFileSync(destination, 'utf8');
     for (const sample of samples) assert.ok(exported.includes('> ' + sample.quote + '\n'), sample.scope + ' exported the bounded quote');
     console.log(JSON.stringify({ dir, selections: samples.length, verifiedRestartAndExport: true, native: Boolean(process.env.PAPERBRIDGE_MAC_REFERENCE) }));
+  } catch (error) {
+    const page = app.windows()[0];
+    if (page && !page.isClosed()) await page.screenshot({ path: path.join(dir, 'failure.png') }).catch(() => {});
+    throw error;
   } finally { await app.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

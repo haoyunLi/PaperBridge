@@ -43,14 +43,22 @@ async function run() {
   const workspace = fs.mkdtempSync(path.join(artifacts, 'last-opened-'));
   const papersDir = path.join(workspace, 'papers');
   fs.mkdirSync(papersDir, { recursive: true });
-  fs.writeFileSync(path.join(workspace, 'settings.json'), JSON.stringify({ autoCheckUpdates: false, onboardingCompletedVersion: 1, ollamaBaseURL: 'http://127.0.0.1:9' }));
+  // A parseable but invalid primary must not shadow a complete backup at startup.
+  fs.writeFileSync(path.join(workspace, 'settings.json'), '[]');
+  fs.writeFileSync(path.join(workspace, 'settings.json.backup'), JSON.stringify({ autoCheckUpdates: false, onboardingCompletedVersion: 1, ollamaBaseURL: 'http://127.0.0.1:9' }));
+  const glossary = [{ source: 'current', target: '电流', sourceLanguage: 'English', targetLanguage: 'Simplified Chinese' }];
+  fs.writeFileSync(path.join(workspace, 'glossary.json'), '{}');
+  fs.writeFileSync(path.join(workspace, 'glossary.json.backup'), JSON.stringify(glossary));
   const a = paper(paperAId, 'Recently edited A', 'Paper A contains the newer saved content.', '2099-01-01T00:00:00.000Z');
   const b = paper(paperBId, 'Last opened B', 'Paper B is the last paper opened without editing.', '2020-01-01T00:00:00.000Z');
   b.blocks[1] = { ...b.blocks[1], translation: '保留已有翻译。', status: 'ok' };
+  b.blocks.push({ ...b.blocks[0], id: 3, text: 'References' },
+    { ...b.blocks[1], id: 4, text: '[1] Brown A. Paper. 2024.' });
   fs.writeFileSync(path.join(papersDir, `${paperAId}.json`), JSON.stringify(a));
   fs.writeFileSync(path.join(papersDir, `${paperBId}.json`), JSON.stringify(b));
   const lastPaperFile = path.join(workspace, 'last-paper.json');
-  fs.writeFileSync(lastPaperFile, JSON.stringify({ id: paperBId }));
+  fs.writeFileSync(lastPaperFile, '{}');
+  fs.writeFileSync(lastPaperFile + '.backup', JSON.stringify({ id: paperBId }));
   const libraryIndexFile = path.join(workspace, 'library-index.json');
   // A real filesystem obstruction must not make readable papers disappear.
   fs.mkdirSync(libraryIndexFile);
@@ -136,6 +144,11 @@ async function run() {
     await page.locator('.save-status.idle').getByText('Saved on this PC', { exact: true }).waitFor();
     await page.getByRole('alert').getByText(persistenceMessage, { exact: true }).waitFor();
     const blocked = await librarySnapshot();
+    assert.equal(blocked.lastPaperId, paperBId);
+    assert.deepEqual(blocked.glossary, glossary);
+    assert.equal(blocked.settings.autoCheckUpdates, false);
+    assert.equal(blocked.settings.onboardingCompletedVersion, 1);
+    stages.push('Readable backups restore preferences, terminology and the most recent paper over malformed JSON shapes');
     assert.equal(blocked.libraryPersistenceWarning, persistenceMessage);
     assert.equal(blocked.library.length, 2, 'An index write failure retains the readable in-memory library');
     assert.ok(blocked.library.every(item => item.workspaceAvailable === true));
@@ -168,6 +181,8 @@ async function run() {
     await page.locator('.library-row').first().getByText('Last opened B').waitFor();
     await page.locator('button[title="Open library"]').click();
     await page.locator('.modal-list-row').first().getByText(/1\/2 translated · Opened/).waitFor();
+    const progress = libraryIndex().entries[paperBId];
+    assert.deepEqual([progress.blockCount, progress.translatableCount, progress.translatedCount], [4, 2, 1]);
     const beforeLabelB = bodyFiles(paperBId);
     await editLabel('Last opened B', 'Unicode labels', 'échelle, e\u0301chelle, 𐀀, \uE000, \u200Bscan\u200B');
     assert.deepEqual(libraryIndex().entries[paperBId].tags, ['scan', 'échelle', '\uE000', '𐀀']);

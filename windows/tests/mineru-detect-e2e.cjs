@@ -103,9 +103,19 @@ async function run() {
       global.__mineruDetectMode = 'success';
       global.__mineruDetectCalls = 0;
       global.__mineruDetectPending = null;
+      global.__mineruStatusCalls = [];
+      global.__mineruRuntimeCalls = [];
+      ipcMain.removeHandler('mineru:runtime');
+      ipcMain.handle('mineru:runtime', (_event, executable) => {
+        global.__mineruRuntimeCalls.push(executable);
+        return { checked: false, reason: 'No test runtime' };
+      });
       ipcMain.removeHandler('mineru:status');
-      ipcMain.handle('mineru:status', (_event, executable) => ({ installed: false, compatible: false, executable: '',
-        version: '', runtime: null, reason: `Mock path unavailable: ${executable}` }));
+      ipcMain.handle('mineru:status', (_event, executable) => {
+        global.__mineruStatusCalls.push(executable);
+        return { installed: false, compatible: false, executable: '',
+          version: '', runtime: null, reason: `Mock path unavailable: ${executable}` };
+      });
       ipcMain.removeHandler('mineru:detect');
       ipcMain.handle('mineru:detect', () => {
         global.__mineruDetectCalls++;
@@ -130,8 +140,17 @@ async function run() {
     await waitFor(() => paperFile(paperAId).taskSettings?.mineruExecutable === detected, 'detected path saved for paper A');
 
     const edited = 'C:\\custom\\still-missing-mineru.exe';
+    const partial = 'C:\\custom\\still-missing';
+    await executable.fill(partial);
     await executable.fill(edited);
     await waitFor(() => page.getByRole('button', { name: 'Use Auto-Detect', exact: true }).isEnabled(), 'status check after manual path');
+    await waitFor(() => app.evaluate((_electron, path) => global.__mineruRuntimeCalls.includes(path), edited), 'runtime check after manual path');
+    const checks = () => app.evaluate((_electron, prefix) => [global.__mineruStatusCalls, global.__mineruRuntimeCalls]
+      .map(paths => paths.filter(item => item.startsWith(prefix))), partial);
+    assert.deepEqual(await checks(), [[edited], [edited]], 'Both probes should wait for the completed path');
+    await page.getByRole('button', { name: 'Check again', exact: true }).click();
+    await waitFor(async () => (await checks())[0].length === 2, 'manual parser check');
+    assert.deepEqual(await checks(), [[edited, edited], [edited]]);
     await app.evaluate(() => { global.__mineruDetectMode = 'failure'; });
     await page.getByRole('button', { name: 'Use Auto-Detect', exact: true }).click();
     await page.getByRole('alert').getByText('Mock MinerU discovery found no compatible installation.').waitFor();

@@ -6,6 +6,7 @@ const readingAppearanceDefaults = require('./reading-appearance.json');
 const { normalizeReadingAppearance } = require('./reading-appearance.mjs');
 const { clearWorkspaceFiles, recoverWorkspaceFiles } = require('./workspace-clear.cjs');
 const { ArchiveCleanup } = require('./archive-cleanup.cjs');
+const { translationProgress, referenceCoverageVersion } = require('../src/references.mjs');
 
 const defaults = {
   aiProvider: 'ollama',
@@ -38,11 +39,38 @@ function safeId(id) {
   return id;
 }
 
-function readJson(file, fallback) {
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function validSetting(key, value) {
+  if (key === 'lineHeight' || key === 'lineSpacing') return value === null || Number.isFinite(value);
+  if (key === 'setupComponents') return isRecord(value) &&
+    Object.keys(defaults.setupComponents).every(name => !Object.hasOwn(value, name) || typeof value[name] === 'boolean');
+  return !Object.hasOwn(defaults, key) || typeof value === typeof defaults[key];
+}
+
+function validSettings(value) {
+  return isRecord(value) && Object.entries(value).every(([key, item]) => validSetting(key, item));
+}
+
+// Legacy terminology can predate language pairs and recent markers can predate openedAt.
+const validTerm = term => typeof term?.source === 'string' && typeof term?.target === 'string' &&
+  ['sourceLanguage', 'targetLanguage'].every(key => !Object.hasOwn(term, key) || typeof term[key] === 'string');
+const validGlossary = value => Array.isArray(value) && value.length <= 500 && value.every(validTerm);
+const validRecent = value => isRecord(value) && typeof value.id === 'string' && /^[a-f0-9]{64}$/.test(value.id) &&
+  (!Object.hasOwn(value, 'openedAt') || isRecord(value.openedAt) &&
+    Object.values(value.openedAt).every(date => typeof date === 'string' && Number.isFinite(Date.parse(date))));
+
+function readJson(file, fallback, valid, salvage) {
+  let partial;
   for (const candidate of [file, `${file}.backup`]) {
-    try { return JSON.parse(fs.readFileSync(candidate, 'utf8')); } catch { /* try backup */ }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (!valid || valid(parsed)) return parsed;
+      // Prefer a complete backup before salvaging individual settings or terms.
+      if (salvage && partial === undefined) partial = salvage(parsed);
+    } catch { /* try backup */ }
   }
-  return fallback;
+  return partial ?? fallback;
 }
 
 function fileRevision(fd) {
@@ -73,12 +101,13 @@ function writeJson(file, value, { validBackup, captureRevision = false } = {}) {
   const temporary = `${file}.${process.pid}.tmp`;
   const fd = fs.openSync(temporary, 'w');
   try {
-    fs.writeFileSync(fd, JSON.stringify(value, null, 2), 'utf8');
+    const serialized = JSON.stringify(value, null, 2);
+    fs.writeFileSync(fd, serialized, 'utf8');
     if (fs.existsSync(file)) {
       try {
-        const prior = fs.readFileSync(file);
+        const prior = fs.readFileSync(file, 'utf8');
         const parsed = JSON.parse(prior);
-        if (!validBackup || validBackup(parsed)) {
+        if (prior !== serialized && (!validBackup || validBackup(parsed))) {
           const backup = `${file}.backup`;
           const pending = `${backup}.${process.pid}.tmp`;
           fs.writeFileSync(pending, prior);
@@ -148,6 +177,7 @@ function readLibraryIndex(file) {
 
 function libraryEntryFromPaper(paper, existing, revision) {
   const blocks = Array.isArray(paper.blocks) ? paper.blocks : [];
+  const { translatableCount, translatedCount } = translationProgress(blocks);
   const documentName = typeof paper.name === 'string' && paper.name ? paper.name : existing?.documentName || 'Untitled paper';
   return {
     id: paper.id,
@@ -159,7 +189,7 @@ function libraryEntryFromPaper(paper, existing, revision) {
     updatedAt: typeof paper.updatedAt === 'string' ? paper.updatedAt : existing?.updatedAt || '',
     type: typeof paper.type === 'string' ? paper.type : existing?.type || '',
     blockCount: blocks.length,
-    translatedCount: blocks.filter(block => block && block.status === 'ok').length
+    referenceCoverageVersion, translatableCount, translatedCount
   };
 }
 
@@ -169,6 +199,8 @@ function createStore(root) {
   const pdfDir = path.join(root, 'pdfs');
   const archiveCleanup = new ArchiveCleanup(root, pdfDir, papersDir);
   const lastPaperFile = path.join(root, 'last-paper.json');
+  const readRecent = () => readJson(lastPaperFile, {}, validRecent,
+    value => validRecent({ id: value?.id }) ? { id: value.id } : undefined);
   const libraryIndexFile = path.join(root, 'library-index.json');
   let libraryPersistenceWarning = '';
   const paperPath = id => path.join(papersDir, `${safeId(id)}.json`);
@@ -182,7 +214,11 @@ function createStore(root) {
     let changed = false;
     for (const id of ids) {
       const entry = index.entries[id];
-      const record = readPaperRecord(paperPath(id), id, entry?.paperRevision);
+      // Rebuild old progress once, even when the underlying paper is unchanged.
+      const currentProgress = entry?.referenceCoverageVersion === referenceCoverageVersion &&
+        Number.isInteger(entry.translatableCount) && entry.translatableCount >= entry.translatedCount &&
+        entry.translatableCount <= entry.blockCount;
+      const record = readPaperRecord(paperPath(id), id, currentProgress ? entry.paperRevision : null);
       if (!record) continue;
       available.add(id);
       if (!record.paper) continue;
@@ -201,12 +237,13 @@ function createStore(root) {
   const librarySnapshot = () => {
     libraryPersistenceWarning = '';
     const { index, available } = reconcileLibraryIndex({ tolerateWriteFailure: true });
-    const recent = readJson(lastPaperFile, {});
+    const recent = readRecent();
     const library = Object.values(index.entries).map(entry => {
       const opened = recent?.openedAt?.[entry.id];
       return { id: entry.id, name: entry.libraryTitle || entry.documentName, tags: [...entry.tags], createdAt: entry.createdAt,
         updatedAt: entry.updatedAt, type: entry.type, lastOpened: typeof opened === 'string' ? opened : null,
-        blockCount: entry.blockCount, translatedCount: entry.translatedCount, workspaceAvailable: available.has(entry.id) };
+        blockCount: entry.blockCount, translatableCount: entry.translatableCount,
+        translatedCount: entry.translatedCount, workspaceAvailable: available.has(entry.id) };
     }).sort((a, b) => Number(b.id === recent?.id) - Number(a.id === recent?.id)
       || (b.lastOpened || b.createdAt || b.updatedAt || '').localeCompare(a.lastOpened || a.createdAt || a.updatedAt || ''));
     return { library, lastPaperId: available.has(recent?.id) ? recent.id : null };
@@ -216,13 +253,14 @@ function createStore(root) {
     root,
     pdfPath,
     settings() {
-      const saved = readJson(path.join(root, 'settings.json'), {});
+      const saved = readJson(path.join(root, 'settings.json'), {}, validSettings, value => isRecord(value)
+        ? Object.fromEntries(Object.entries(value).filter(([key, item]) => validSetting(key, item))) : undefined);
       const { apiKey, openAIAPIKey, openAIConsent, isOpenAIOptInConfirmed, ...safe } = saved && typeof saved === 'object' ? saved : {};
       return { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) };
     },
     saveSettings(settings) {
       const { apiKey, openAIAPIKey, openAIConsent, isOpenAIOptInConfirmed, ...safe } = settings && typeof settings === 'object' ? settings : {};
-      writeJson(path.join(root, 'settings.json'), { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) });
+      writeJson(path.join(root, 'settings.json'), { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) }, { validBackup: validSettings });
     },
     lastUpdateCheckAt() { return Number(readJson(path.join(root, 'updates.json'), {}).lastCheckAt || 0); },
     saveUpdateCheckAt(value) { this.saveUpdateCheckState({ lastCheckAt: value }); },
@@ -235,12 +273,12 @@ function createStore(root) {
       writeJson(path.join(root, 'updates.json'), { ...this.updateCheckState(), skippedTag: tag });
     },
     glossary() {
-      const saved = readJson(path.join(root, 'glossary.json'), []);
-      return Array.isArray(saved) ? saved.filter(term => typeof term?.source === 'string' && typeof term?.target === 'string') : [];
+      return readJson(path.join(root, 'glossary.json'), [], validGlossary,
+        value => Array.isArray(value) ? value.filter(validTerm) : undefined);
     },
     saveGlossary(glossary) {
-      if (!Array.isArray(glossary) || glossary.length > 500) throw new Error('Invalid terminology list. The limit is 500 terms.');
-      writeJson(path.join(root, 'glossary.json'), glossary);
+      if (!validGlossary(glossary)) throw new Error('Invalid terminology list. The limit is 500 terms.');
+      writeJson(path.join(root, 'glossary.json'), glossary, { validBackup: validGlossary });
     },
     paper(id) {
       const safe = safeId(id);
@@ -250,16 +288,16 @@ function createStore(root) {
       return entry ? { ...paper, libraryTitle: entry.libraryTitle, tags: [...entry.tags] } : paper;
     },
     lastPaperId() {
-      const id = readJson(lastPaperFile, {})?.id;
+      const id = readRecent().id;
       try { return availableRecord(id) ? id : null; }
       catch { return null; }
     },
     markPaperOpened(id) {
       safeId(id);
       if (!availableRecord(id)) throw new Error('Paper could not be loaded.');
-      const previous = readJson(lastPaperFile, {});
+      const previous = readRecent();
       const lastOpened = new Date().toISOString();
-      writeJson(lastPaperFile, { id, openedAt: { ...previous?.openedAt, [id]: lastOpened } });
+      writeJson(lastPaperFile, { id, openedAt: { ...previous.openedAt, [id]: lastOpened } }, { validBackup: validRecent });
       return { id, lastOpened };
     },
     savePaper(paper, onPaperWritten) {

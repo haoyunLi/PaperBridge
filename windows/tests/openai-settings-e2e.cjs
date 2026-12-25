@@ -84,6 +84,7 @@ async function run() {
     await page.getByLabel('Translation model ID').fill('gpt-translation-fixture');
     await page.getByRole('button', { name: 'Use translation model for all tasks', exact: true }).click();
     await page.getByRole('tab', { name: 'Reading', exact: true }).click();
+    await page.getByLabel('Target language').selectOption('English');
     await page.getByLabel('Optional translation instructions').fill('Use concise academic Chinese.');
     await waitFor(() => {
       const saved = JSON.parse(fs.readFileSync(path.join(workspace, 'settings.json'), 'utf8'));
@@ -94,8 +95,19 @@ async function run() {
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await app.evaluate(({ ipcMain }) => {
       globalThis.__paperBridgeOpenAIRequests = [];
+      globalThis.__paperBridgeSummaryRequests = [];
       ipcMain.removeHandler('openai:generate');
       ipcMain.handle('openai:generate', (_event, payload) => {
+        if (payload.prompt.startsWith('Summarize this academic paper excerpt')) {
+          globalThis.__paperBridgeSummaryRequests.push(payload);
+          return JSON.stringify({ claims: [
+            { text: 'This is an example.', sources: [{ paragraphID: 2, quote: 'This is a fictional practice document' }] },
+            { text: 'An unsupported claim.', sources: [
+              { paragraphID: 2, quote: 'This sentence never appeared in the document.' },
+              { paragraphID: 4, quote: 'Neither did this second candidate quotation.' }
+            ] }
+          ] });
+        }
         globalThis.__paperBridgeOpenAIRequests.push(payload);
         return '在线测试译文';
       });
@@ -105,6 +117,20 @@ async function run() {
     await page.getByText('No summary yet', { exact: true }).waitFor();
     assert.doesNotMatch(await page.locator('.summary-view').innerText(), /using your local model/i);
     assert.equal((await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests)).length, 0);
+    // A single same-language batch needs no merging or translation. Invalid
+    // quotes must not cause additional paid requests to recover citations.
+    await page.getByRole('button', { name: 'Generate summary', exact: true }).click();
+    const claims = page.locator('.evidence-claim');
+    await claims.nth(1).waitFor();
+    assert.match(await claims.first().innerText(), /1 exact source passage/);
+    assert.match(await claims.nth(1).innerText(), /No source link validated/);
+    assert.equal(await claims.nth(1).getByRole('button', { includeHidden: true }).count(), 0);
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeSummaryRequests.length), 1);
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 0, 'Invalid citations must not trigger a billable retry');
+    await openModels();
+    await page.getByRole('tab', { name: 'Reading', exact: true }).click();
+    await page.getByLabel('Target language').selectOption('Simplified Chinese');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
     const firstBlock = page.locator('#block-1');
     await firstBlock.getByTitle('Translate heading').click();
