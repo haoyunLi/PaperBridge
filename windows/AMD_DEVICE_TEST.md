@@ -18,6 +18,12 @@
 
 0.2.164 打包版以一段并列的两张图和下一段图文混排的实验结果为输入。两张图各自显示 Panel A、Panel B，下一段以括号结尾的英文被识别为可译正文。TranslateGemma 4B 收到 1 次请求，输入不含内嵌图片数据。结果保留原图片和「在 300 K 下，能量增加了 12.5% (p = 0.05)」。重开后两张图的图注都可见。
 
+## 2026-12-25 · 公式保护与摘要核对
+
+在含 TeX 公式、行内代码和链接的样本上，0.2.164 的 TranslateGemma 4B 漏掉剂量反应公式的占位符。阅读器拒绝了残缺结果，需要点击一次重试，整篇共发送 7 次生成请求。0.2.165 遇到仅缺一个标记且其余标记仍按顺序时，本机 Ollama 自动用短标记保留整句重试一次。相同样本实际调用 4 次，无需手动重试。重开阅读器后保留 3 个公式、代码和 3 个链接。自动补救不适用于 OpenAI。[真机操作](tests/live-structured-translation.cjs) · [严格校验与取消](tests/markdown-lookup-recovery-e2e.cjs)
+
+在 0.2.164 上从原 PDF 导入 20 页论文，Qwen 3 4B Instruct 与 TranslateGemma 4B 在 RX 7800 XT 上处理 11 批输入，与 Mac 1.10.0 的批次逐段核对一致。约 122 秒后保存 6 条主张。逐个点击 8 处引文，均跳到唯一的对应原文。此项核对引文原文和定位，不评价主张是否成立。[真机摘要操作](tests/live-summary.cjs)
+
 ## 用原文核对段落解释
 
 原生 Mac 1.10.0 在同一个段落依次用英文解释、重复解释、改用简体中文、切回英文，真实 4B 模型共收到两次请求。Windows 0.2.158 仅前两次点击就发出两次请求。0.2.159 用原文、解释语言、服务和模型确定能否复用；单独的「Generate new explanation」可以重新生成。对已保存的在线解释，关闭本次云端授权后仍可查看。[Mac 操作与模型计数](https://github.com/haoyunLi/PaperBridge/actions/runs/46157540435) · [段落操作回归](tests/reader-actions-e2e.cjs) · [在线权限回归](tests/openai-settings-e2e.cjs)

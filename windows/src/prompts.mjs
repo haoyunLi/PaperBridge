@@ -154,18 +154,49 @@ export function onlyProtectedMarkup(text, tokens) {
   return tokens.length > 0 && !/\p{L}/u.test(text.replace(/__PAPERBRIDGE_TOKEN_\d+__/g, ''));
 }
 
-export function restoreMarkdown(translated, tokens, retryTarget = 'block') {
-  const invalidMarkers = () => Object.assign(new Error(`The model changed a protected formula, figure, or link. Retry this ${retryTarget}.`),
+function invalidMarkers(retryTarget = 'block') {
+  return Object.assign(new Error(`The model changed a protected formula, figure, or link. Retry this ${retryTarget}.`),
     { code: 'PROTECTED_MARKDOWN_CHANGED' });
+}
+
+// Some local models drop one of several adjacent quantities. A shorter label can
+// keep the whole sentence together without disclosing the protected material.
+export function missingMarkerRetry(provider, prompt, system, tokens, answer) {
+  if (provider !== 'ollama' || !Array.isArray(tokens) || tokens.length < 2 ||
+      !prompt.includes('Markdown block:\n') || /__P\d+__/i.test(prompt) || /__P\d+__/i.test(system)) return null;
+  const marker = /__PAPERBRIDGE_TOKEN_(\d+)__/g;
+  const expected = tokens.map(([name]) => name);
+  const sent = prompt.match(marker) || [];
+  if (sent.length !== expected.length || sent.some((name, i) => name !== expected[i])) return null;
+  const received = answer.match(marker) || [];
+  if (received.length !== expected.length - 1) return null;
+  let offset = 0;
+  for (const name of expected) if (name === received[offset]) offset++;
+  if (offset !== received.length) return null;
+  const compact = prompt.replace('__PAPERBRIDGE_TOKEN_...__', '__Pn__').replace(marker, '__P$1__');
+  return {
+    prompt: compact,
+    expand(text) {
+      if (text.includes('__PAPERBRIDGE_TOKEN_')) throw invalidMarkers();
+      const expanded = text.replace(/__P(\d+)__/g, '__PAPERBRIDGE_TOKEN_$1__');
+      // Keep the same sequence check as the first attempt, including duplicate markers.
+      const restored = expanded.match(marker) || [];
+      if (restored.length !== expected.length || restored.some((name, i) => name !== expected[i])) throw invalidMarkers();
+      return expanded;
+    }
+  };
+}
+
+export function restoreMarkdown(translated, tokens, retryTarget = 'block') {
   let index = 0;
   // A single callback pass restores original bytes, including $$, $& and
   // literal placeholder names inside the paper or its code samples.
   const result = translated.replace(/__PAPERBRIDGE_TOKEN_\d+__/g, marker => {
     const expected = tokens[index++];
-    if (!expected || expected[0] !== marker) throw invalidMarkers();
+    if (!expected || expected[0] !== marker) throw invalidMarkers(retryTarget);
     return expected[1];
   });
-  if (index !== tokens.length) throw invalidMarkers();
+  if (index !== tokens.length) throw invalidMarkers(retryTarget);
   return result;
 }
 

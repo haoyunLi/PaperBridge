@@ -1,6 +1,32 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+test('a single missing local marker can be retried without exposing content or accepting a reordered result', async () => {
+  const { markdownTranslationPrompt, missingMarkerRetry, restoreMarkdown } = await import('../src/prompts.mjs');
+  const tokens = [['__PAPERBRIDGE_TOKEN_7__', '$F=ma$'], ['__PAPERBRIDGE_TOKEN_8__', '$C_{50}$'],
+    ['__PAPERBRIDGE_TOKEN_10__', '![Panel A](images/experiment.png)']];
+  const [a, b, c] = tokens.map(([marker]) => marker);
+  const source = 'Compare ' + a + ' and ' + b + ' in ' + c;
+  const prompt = markdownTranslationPrompt(source, 'English', 'Simplified Chinese');
+  const dropped = '比较 ' + a + ' 和 ' + c;
+  const retry = missingMarkerRetry('ollama', prompt, '', tokens, dropped);
+  assert.ok(retry.prompt.endsWith('Compare __P7__ and __P8__ in __P10__'));
+  assert.doesNotMatch(retry.prompt, /PAPERBRIDGE_TOKEN|F=ma|C_\{50\}|experiment\.png/);
+  const expanded = retry.expand('比较 __P7__ 和 __P8__，见 __P10__');
+  assert.equal(restoreMarkdown(expanded, tokens), '比较 $F=ma$ 和 $C_{50}$，见 ![Panel A](images/experiment.png)');
+  for (const bad of ['__P7__ __P8__', '__P7__ __P10__ __P8__', '__P7__ __P8__ __P8__ __P10__',
+    '__P7__ __P0__ __P10__', '__P7__ __P8__ __P10__ ' + a]) {
+    assert.throws(() => retry.expand(bad), { code: 'PROTECTED_MARKDOWN_CHANGED' });
+  }
+  for (const answer of [source, 'omitted everything', a + a, c + b, a + c + c, a + '__PAPERBRIDGE_TOKEN_1__']) {
+    assert.equal(missingMarkerRetry('ollama', prompt, '', tokens, answer), null);
+  }
+  assert.equal(missingMarkerRetry('openai', prompt, '', tokens, dropped), null);
+  assert.equal(missingMarkerRetry('ollama', prompt + ' __P7__', '', tokens, dropped), null);
+  assert.equal(missingMarkerRetry('ollama', prompt, 'Preserve __P10__', tokens, dropped), null);
+  assert.equal(missingMarkerRetry('ollama', prompt, '', [tokens[0]], '无公式'), null);
+});
+
 test('a highlighted Python import is preserved only when it introduces a Python listing', async () => {
   const { pythonImportBeforeListing } = await import('../src/academicMarkdown.mjs');
   const listing = { resource: true, sourceMarkdown: '~~~python\nprint(Reader)\n~~~' };
