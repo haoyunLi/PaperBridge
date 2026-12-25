@@ -1,5 +1,28 @@
 # Windows AMD 真机回归
 
+## 2026-12-25 · Mac 1.11.0 与 Windows 0.2.167 候选包
+
+本机 RX 7800 XT，Windows x64。以下是本地构建的实测结果，公开下载另行验收。
+
+- 便携包无需开发服务器、调试端口或启动参数。174 毫秒后显示解压窗口，4.502 秒进入首次向导，按 Esc 退出向导后可再次启动。通过第二次启动打开文章正文和原始 PDF。
+- 将没有文字层的光谱样稿以中文文件名拖入便携版。Auto 识别 DirectML，兼容模式显示 CPU。Auto 导入约 11.838 秒，PDF 文本为 0 块，MinerU 识别 4 块。Reader 单独翻译峰值段，全文再跨段翻译，不覆盖该段。两者都保留 532 nm，全文保留三次试验后峰值位置未变。关闭重开后译文和 PDF 校验一致。
+- 本地 translategemma:4b 报告显存占用 2,875,656,764 字节。六段正文运行期间取消独立查词再重试，返回「电流」，再次点击命中缓存。对照 [Mac 原生六段测试](https://github.com/haoyunLi/PaperBridge/actions/runs/51776077954)，数字、否定和电学语境正确。另用三段 Markdown、公式、代码、图片、网址和邮件实测独立全文，一次请求完成且无需重试，导出和重新打开通过。
+- 从公开 0.2.156 的隔离阅读记录升级。模拟设置、术语及最近文档记录损坏，连续重开两次。中文本地标题、标签、字号、术语、书签、原译文高亮和笔记均在，PDF 仍在第 2 页、125%。28 块中进度按 21 个可译块计，完成 1 块。
+- 105 段恢复、磁盘写入失败和跨服务切换用隔离的模拟响应验证。75 个待处理或失败的段落只请求 75 次。切换失败后保留原配置及译文，重试、三次重开和切回本地模型没有新增请求。此项没有调用真实 OpenAI 服务。
+
+[GitHub 全新 Windows 安装测试](https://github.com/haoyunLi/PaperBridge/actions/runs/51779304262) 另用 0.2.167 的安装包验证首次设置。没有独立显卡的运行器用 CPU 下载和运行 4B，取消后继续，翻译温度传感器段落并重开。随后在向导中取消并重试 MinerU 4.1.7 的安装，用扫描样稿确认复用 Reader 的全文结果保留数字和否定含义。此测试在候选版本上进行。
+
+复测时在 windows 目录设置 PAPERBRIDGE_TEST_EXECUTABLE 指向待测打包应用，使用已安装的本机 Ollama 和受管理的 MinerU 工具目录。独立全文和复用 Reader 需要分别检查。
+
+```powershell
+$env:PAPERBRIDGE_LIVE_DIRECTML = '1'
+node tests/live-ocr.cjs --fax --context
+node tests/live-ocr.cjs --fax
+node tests/live-parallel-lookup.cjs
+node tests/live-structured-translation.cjs --context --tex --autolinks
+node tests/resume-105-e2e.cjs
+```
+
 ## 2026-12-25 · 公开下载与并行查词
 
 从 GitHub 下载 0.2.156 安装包及便携包，核对两者的文件长度、SHA-256 和版本。在本机从便携包正常启动，约 4 秒出现首次引导。使用 RX 7800 XT 和 DirectML 识别不含文字层的中文路径光谱扫描件，约 12.3 秒得到 4 块内容，TranslateGemma 4B 译出「碳膜产生了 532 nm 的峰值。」重开后保留译文。另在[全新 Windows](https://github.com/haoyunLi/PaperBridge/actions/runs/51770247174) 安装公开 Setup，取消后重新安装 MinerU 4.1.7，下载 4B 模型并用 CPU 完成扫描件翻译。

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
-const { defaults } = require('../electron/storage.cjs');
+const { createStore, defaults } = require('../electron/storage.cjs');
 const { openWorkspaceView } = require('./sidebar-controls.cjs');
 
 async function run() {
@@ -134,7 +134,11 @@ async function run() {
       noted.bookmark = true;
       noted.notes = [{ id: 'text-editor', kind: 'source', text: 'modern text editors', offset: noted.text.indexOf('modern text editors'), body: 'Compare editor support.' }];
       const paper = { ...imported, ...snapshot, pdfBlocks: snapshot.blocks };
-      fs.writeFileSync(stored, JSON.stringify(paper));
+      // Switch editions via the same write path as Reader. Replacing just
+      // the primary with an older fixture triggers 1.11 rollback recovery.
+      const store = createStore(dir);
+      store.savePaper(paper);
+      assert.equal(store.paper(id).blocks.find(row => row.id === 75).status, noted.status);
       app = await open(); page = await app.firstWindow();
       await page.getByRole('heading', { name: paper.name, exact: true }).waitFor();
       const out = path.join(dir, state);

@@ -1,4 +1,8 @@
-# PaperBridge macOS 1.10.0 与 Windows 0.2 功能逐项映射
+# PaperBridge macOS 1.11.0 与 Windows 0.2 功能逐项映射
+
+**当前对照基准**为 [Mac 1.11.0](https://github.com/haoyunLi/PaperBridge/releases/tag/v1.11.0)。[1.11.0 逐项操作、测试入口和验证边界](MAC_1_11_GAPS.md) 包含搜索、引用、笔记、资料库、独立全文翻译和故障恢复等新增及变更项。较早的表格保留其原始基准，涉及相同行为时以最新对照为准。
+
+### 历史基准
 
 截至 2026-12-25，已逐项复查 GitHub 上 macOS 1.10.0 的原生功能。1.9 固定基线共 **111 项，108 项对齐，3 项部分对齐**。1.9.1 另有 12 项增量全部对齐，1.9.2 至 1.10.0 另有 21 项全部对齐。[Mac 源码](https://github.com/haoyunLi/PaperBridge/tree/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge) · [1.9.1 增量](MAC_1_9_1_GAPS.md) · [1.10.0 增量](MAC_1_10_GAPS.md)
 

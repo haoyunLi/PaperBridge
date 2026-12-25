@@ -21,6 +21,21 @@ This folder contains a Windows desktop port of PaperBridge. It follows the macOS
 
 The parity target is **the same functionality and available actions**. Windows layout adapts to its fonts, window size and display scaling; macOS pixel dimensions are a reference, not a requirement.
 
+### Reading tools in the Windows development branch
+
+| To do this | Use |
+| --- | --- |
+| Read a sample without downloading a model | **Try a Practice Paper** in Getting Started |
+| Open text from another app | **Ctrl+Shift+V**, paste, then **Ctrl+Enter**. **Esc** keeps the draft until you quit. |
+| Search both languages | **Ctrl+F**, then **Ctrl+G** or **Ctrl+Shift+G** to cycle through matching paragraphs |
+| Read around a match or follow a numbered figure, table or equation | **Show in Context** or a reference below the paragraph. **Ctrl+[** returns to the same match. **Ctrl+]** goes forward. |
+| Add a note or toggle the inspector | Select text and press **Ctrl+Shift+N**. **Ctrl+Shift+I** toggles the inspector. |
+| Reopen a paper | **Ctrl+Shift+L**, filter by progress, title or tags, then press **Enter** on a single result |
+
+**Full Translation** can translate groups of paragraphs together while keeping your Reader translations intact. In structured documents, **Build from Reader** reuses paragraph translations. **Translate in Context** starts a separate pass on an older draft. You can still read the existing draft if the new one fails.
+
+See the [Mac 1.11 feature comparison](MAC_1_11_GAPS.md) for individual checks and remaining platform differences.
+
 In the 0.2.98 development build, an inactive Ollama model download times out and can be resumed. Progress updates identify the model even when the server only reports byte counts. During translation, a server memory error opens the smaller-model recovery path and retains completed work.
 
 Version 0.2.97 reads the current and older NVIDIA driver reports when selecting a CUDA runtime. The setup guide considers free space and installed models along with RAM and dedicated GPU memory. Press Enter in the guide to continue, or Tab to another action.
@@ -163,7 +178,7 @@ The [0.2.19 release build](https://github.com/haoyunLi/PaperBridge/actions/runs/
 
 Version 0.2.18 gives paper titles more vertical space and up to two visible lines, with the complete title available on hover. Long Inspector content and the entire document sidebar scroll naturally; narrow sidebars scale the brand to keep it visible. Reader and Overview use consistent content insets. In very short viewports, the title becomes a single line and the Inspector opens over the workspace to keep reading space available. A narrow Document sidebar has a fixed **Close** button, including during PDF import, so its controls remain accessible with a mouse.
 
-Version 0.2.18 also puts **Paste Text** in the sidebar. **Load Text** opens a new text paper in Overview, or restores an existing paper's saved view and edits. The draft stays available after loading; **Clear** only clears the input. You can prepare the next draft while a task runs. Opening a pasted paper waits for current notes to save, including edits made during that wait; a failed save keeps the current paper available for retry.
+Version 0.2.18 also puts **Paste Text** in the sidebar. **Load Text** opens a new text paper in Overview, or restores an existing paper's saved view and edits. In builds from 0.2.166, **Ctrl+Shift+V** focuses the editor. **Ctrl+Enter** opens the paper. **Cancel** keeps a draft until you quit, and **Clear** asks before removing it. A successful load clears only the text you submitted. You can prepare the next draft while a task runs. Opening a pasted paper waits for current notes to save, including edits made during that wait; a failed save keeps the current paper available for retry.
 
 Version 0.2.11 adds separate zoom for exact PDFs in **Paper** and **Original**. Zoom with the PDF toolbar, **Ctrl+mouse wheel**, or **Ctrl+Plus/Minus**. Press **Ctrl+0** or choose **Fit** to fit the PDF to the window. Each view remembers its zoom for the current paper. PDF annotations remain anchored while scaling, and opening a saved annotation also brings its text into view horizontally.
 

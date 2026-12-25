@@ -23,6 +23,7 @@ async function run() {
   fs.mkdirSync(artifacts, { recursive: true });
   const workspace = fs.mkdtempSync(path.join(artifacts, 'live-ocr-workspace-'));
   const fax = process.argv.includes('--fax');
+  const contextual = process.argv.includes('--context');
   const source = path.join(workspace, fax ? 'fax-calibration.pdf' : 'scanned-ocr-input.pdf');
   const passage = fax ? 'The carbon film produced a peak' : 'Researchers measured how a ceramic sample reacted';
   fs.writeFileSync(path.join(workspace, 'settings.json'), JSON.stringify({
@@ -152,18 +153,29 @@ async function run() {
     await page.getByText(passage, { exact: false }).first().waitFor();
     const fullStarted = performance.now();
     await page.getByRole('button', { name: 'Full Translation', exact: true }).click();
-    await page.getByRole('button', { name: 'Build from Reader', exact: true }).click();
-    await page.getByText('Structure-preserving full translation saved.', { exact: false }).waitFor({ timeout: 180000 });
+    const action = contextual ? 'Translate full paper' : 'Build from Reader';
+    await page.getByRole('button', { name: action, exact: true }).click();
+    const completed = contextual ? 'Connected full translation finished.' : 'Structure-preserving full translation saved.';
+    await page.getByText(completed, { exact: false }).waitFor({ timeout: 180000 });
     const fullSeconds = Number(((performance.now() - fullStarted) / 1000).toFixed(1));
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
     assert.equal(await translated.innerText(), translation, 'Full translation must keep the existing Reader wording');
     const paperFile = fs.readdirSync(path.join(workspace, 'papers')).find(name => name.endsWith('.json'));
-    await page.waitForFunction(async id => {
+    await page.waitForFunction(async ({ id, contextual }) => {
       const saved = await window.paperBridge.loadPaper(id);
+      if (contextual) return saved?.connectedShared === false && saved.connectedBlocks?.length &&
+        saved.connectedBlocks.every(batch => batch.status === 'ok');
       return saved?.connectedShared && saved.blocks.filter(block => !block.resource).every(block => block.status === 'ok');
-    }, path.basename(paperFile, '.json'));
+    }, { id: path.basename(paperFile, '.json'), contextual });
     const paper = JSON.parse(fs.readFileSync(path.join(workspace, 'papers', paperFile), 'utf8'));
-    assert.ok(paper.connectedTranslation.includes(translation), 'Saved full draft must include the existing Reader translation');
+    if (contextual) {
+      assert.equal(paper.blocks.filter(block => !block.resource && block.status === 'ok').length, 1,
+        'An independent full translation must not fill in unfinished Reader paragraphs');
+      assert.ok(paper.connectedTranslation.trim());
+      if (fax) assert.match(paper.connectedTranslation, /532\s*(?:nm|纳米)/i);
+    } else {
+      assert.ok(paper.connectedTranslation.includes(translation), 'Saved full draft must include the existing Reader translation');
+    }
     if (fax) {
       assert.match(readerText, /532\s*nm/i);
       assert.match(readerText, /peak position did not change/i);
@@ -177,7 +189,7 @@ async function run() {
       readerCharacters: readerText.length, readerExcerpt: readerText.slice(0, 1200), translation,
       model, modelBytes: active.size, modelVramBytes: active.size_vram,
       autoDetectedMineru: !configured, setupSeconds, mineruVersion: detected.version, mineruRuntime: detected.runtime,
-      sharedFullTranslation: paper.connectedShared, fullSeconds, ...(fax && { translatedParagraphs: paper.blocks.filter(block => !block.resource).map(block => block.translation) })
+      contextual, sharedFullTranslation: paper.connectedShared, fullSeconds, ...(fax && { translatedParagraphs: paper.blocks.filter(block => !block.resource).map(block => block.translation) })
     };
     fs.writeFileSync(path.join(artifacts, fax ? 'live-fax-report.json' : 'live-ocr-report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
