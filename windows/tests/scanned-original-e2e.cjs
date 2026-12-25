@@ -34,6 +34,9 @@ async function visibleEndPages(page) {
     const host = document.querySelector('.pdf-continuous');
     if (!host || host.dataset.pdfZoom !== '50') return false;
     const box = host.getBoundingClientRect();
+    const main = host.closest('.main-scroll');
+    const viewport = main.getBoundingClientRect();
+    if (box.top < viewport.top - 1 || box.bottom > viewport.bottom + 1 || main.scrollHeight > main.clientHeight + 1) return false;
     const slots = [...host.children].filter(slot => {
       const bounds = slot.getBoundingClientRect();
       return Math.min(bounds.bottom, box.bottom) - Math.max(bounds.top, box.top) > 5;
@@ -119,6 +122,21 @@ async function run() {
       const host = document.querySelector('.pdf-continuous');
       return host?.dataset.pdfZoom === '125' && Math.abs(host.scrollTop - host.querySelector('[data-pdf-page="2"]').offsetTop - target) < 2;
     }, target);
+    // A late PDF.js resize of a preceding canvas cannot move the restored
+    // anchor before React has committed the corresponding page dimensions.
+    const shift = await page.locator('.pdf-continuous').evaluate(host => {
+      const canvas = host.children[0].querySelector('canvas');
+      const current = host.children[1];
+      const before = current.offsetTop;
+      const oldHeight = canvas.style.height;
+      try {
+        canvas.style.height = (canvas.clientHeight + 120) + 'px';
+        return current.offsetTop - before;
+      } finally {
+        canvas.style.height = oldHeight;
+      }
+    });
+    assert.equal(shift, 0, 'a pending bitmap size must not change the current PDF page');
     result.restoredPage = 2;
     await app.evaluate(({ dialog, shell }, destination) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [destination] });
@@ -145,7 +163,10 @@ async function run() {
     }
     const slides = 'landscape-swatches.pdf';
     await dropPDF(page, slides, fs.readFileSync(path.join(__dirname, 'mac-parity', slides)));
-    await page.setViewportSize({ width: 1250, height: 970 });
+    // Leave room for the inspector, OCR prompt and Paper controls. Count only
+    // pages inside the actual reading area before and after the short-window resize.
+    const tallViewport = { width: 1250, height: 1470 };
+    await page.setViewportSize(tallViewport);
     for (const tab of ['Original', 'Paper']) {
       await openWorkspaceView(page, tab);
       if (tab === 'Paper') await page.getByLabel('Paper display mode').selectOption('source');
@@ -156,16 +177,23 @@ async function run() {
       await page.getByLabel('PDF zoom level').getByText('50%').waitFor();
       await page.locator('.pdf-continuous').evaluate(host => { host.scrollTop = host.scrollHeight; });
       await page.locator('.pdf-toolbar').getByText(/page 8 of 8/).waitFor();
+      await page.locator('.pdf-panel > .scan-notice').waitFor();
       await visibleEndPages(page);
+      await page.setViewportSize({ width: 1250, height: 970 });
+      await page.waitForFunction(() => {
+        const main = document.querySelector('.main-scroll');
+        const host = main.querySelector('.pdf-continuous');
+        return main.scrollHeight <= main.clientHeight + 1 && host.clientHeight >= 100;
+      });
       await page.setViewportSize({ width: 1250, height: 650 });
       await page.locator('.pdf-continuous').evaluate(host => { host.scrollTop = host.scrollHeight; });
-      await page.setViewportSize({ width: 1250, height: 970 });
+      await page.setViewportSize(tallViewport);
       await visibleEndPages(page);
     }
     await app.close();
     app = await launch();
     page = await app.firstWindow();
-    await page.setViewportSize({ width: 1250, height: 970 });
+    await page.setViewportSize(tallViewport);
     await page.locator('.pdf-toolbar').getByText(/page 8 of 8/).waitFor();
     await visibleEndPages(page);
     const control = await scanSwatches(page, 'rgb-panel-control.pdf');

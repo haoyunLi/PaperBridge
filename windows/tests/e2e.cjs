@@ -631,10 +631,14 @@ async function run() {
     await page.waitForFunction(() => document.querySelector('.textLayer[data-page="2"] span'));
     await page.locator('.pdf-continuous').scrollIntoViewIfNeeded();
     const boundary = await page.locator('.pdf-continuous').evaluate(host => {
-      host.scrollTop = host.children[1].offsetTop - 180;
       const span = (number, text) => [...host.querySelectorAll('.textLayer[data-page="' + number + '"] span')].find(item => item.textContent === text);
-      const first = span(1, 'Page one trailing sentence.').getBoundingClientRect();
-      const last = span(2, 'Abstract').getBoundingClientRect();
+      const start = span(1, 'Page one trailing sentence.');
+      const end = span(2, 'Abstract');
+      const rect = host.getBoundingClientRect();
+      host.scrollTop += (start.getBoundingClientRect().top + end.getBoundingClientRect().bottom - rect.top - rect.bottom) / 2;
+      const first = start.getBoundingClientRect();
+      const last = end.getBoundingClientRect();
+      if (first.top < rect.top || last.bottom > rect.bottom) throw Error('Both lines must be visible: ' + JSON.stringify({ first, last, rect }));
       return { from: { x: first.left + 0.5, y: first.top + first.height / 2 }, to: { x: last.right - 0.5, y: last.top + last.height / 2 } };
     });
     await page.mouse.move(boundary.from.x, boundary.from.y);

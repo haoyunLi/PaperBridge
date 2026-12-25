@@ -79,7 +79,14 @@ async function run() {
     await app.close(); app = await launch(); page = await app.firstWindow();
     await titleAfterRestart();
     assert.ok(fits(await geometry()));
-    console.log(JSON.stringify({ title: name, titleWidth: visibleTitle.width, titleHeight: visibleTitle.height, reopenedPage: 2 }));
+    await openWorkspaceView(page, 'Paper');
+    await page.getByLabel('Paper display mode').selectOption('source');
+    await page.locator('.pdf-continuous[data-pdf-scope="paperPdf"] .textLayer[data-page="2"]').waitFor();
+    const paper = await readingArea();
+    if (paper.height >= 500 && paper.width >= 930) {
+      assert.ok(paper.outerScroll <= 1 && paper.pdfHeight >= 100, JSON.stringify(paper));
+    }
+    console.log(JSON.stringify({ paper, title: name, titleWidth: visibleTitle.width, titleHeight: visibleTitle.height, reopenedPage: 2 }));
   } catch (error) {
     console.error(await page.evaluate(() => ({ viewport: [innerWidth, innerHeight], dialog: document.querySelector('[role="dialog"] h2')?.textContent,
       page: document.querySelector('.pdf-toolbar > span')?.textContent, heading: document.querySelector('h1')?.textContent,

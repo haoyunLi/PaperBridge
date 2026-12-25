@@ -1,6 +1,6 @@
 {
   "name": "paperbridge-windows",
-  "version": "0.2.173",
+  "version": "0.2.174",
   "private": true,
   "description": "Local academic paper reader for Windows",
   "main": "electron/main.cjs",

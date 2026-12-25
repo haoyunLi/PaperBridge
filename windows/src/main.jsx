@@ -921,7 +921,9 @@ function PdfView({ paper, scope, pageNumber, position, restoreToken, annotations
       }} onMouseUp={capture}>
       {width > 0 && Array.from({ length: pdf.numPages }, (_, index) => {
         const number = index + 1;
-        return <div className="pdf-page-slot" data-pdf-page={number} key={number} style={{ width, minHeight: width * (sizes[number] || 1.294) }}>
+        // A canvas can acquire its real height before React commits onSize.
+        // Move the next page only in the commit that also restores its offset.
+        return <div className="pdf-page-slot" data-pdf-page={number} key={number} style={{ width, height: width * (sizes[number] || 1.294) }}>
           {(isMounted(number) || number === checkPage) && <PdfSheet pdf={pdf} number={number} width={width} textOnly={!isNearby(number)}
             selectionOrder={paper.pdfTaggedReadingOrder ? 'tagged' : paper.pdfRotatedReadingOrder ? 'page' : paper.pdfVerticalReadingOrder ? 'vertical' : null}
             annotations={paintable} onSize={onSize} onReady={number === checkPage ? onCheckReady : onReady} onFollowLink={followLink} />}
