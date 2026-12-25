@@ -258,6 +258,16 @@ npm ci
 npm run dev
 ```
 
+### Check a public release on Windows x64
+
+After `npm ci`, run `npm run verify:published` on an interactive Windows desktop with PowerShell 7 (`pwsh.exe`). To require a particular release, append its version, for example `npm run verify:published -- 0.2.170`. The check fails if the live Windows feed still points to another version.
+
+The command downloads fresh copies of Setup and Portable into a new `test-artifacts/public-*` folder. It checks the stable GitHub release, public checksums, file sizes, SHA-256 hashes, GitHub build proof and executable versions. It records Authenticode status separately. A passing report with `NotSigned` can still trigger a Windows publisher warning.
+
+Only Portable runs on this desktop. The check starts it without arguments in an isolated workspace, closes the guide, reopens the reader, and checks an article and its original PDF across launches. See `verification.json` in the download folder for the result. Use the clean Windows runner to exercise Setup without changing the installed app on your PC.
+
+### Build local packages
+
 To verify and create Windows executables:
 
 ```powershell

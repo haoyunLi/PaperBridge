@@ -8,6 +8,7 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:127.0.0.1:5173 && electron .\"",
     "build": "vite build",
     "test": "node --test tests/*.test.cjs",
+    "verify:published": "node scripts/verify-published-release.cjs",
     "test:e2e": "node tests/e2e.cjs",
     "test:paper-settings-e2e": "node tests/paper-settings-e2e.cjs",
     "test:model-pull-e2e": "node tests/model-pull-e2e.cjs",
