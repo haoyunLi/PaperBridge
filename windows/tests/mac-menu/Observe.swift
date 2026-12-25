@@ -16,8 +16,8 @@ struct InspectMenu {
             if let app { launched = .success(app) }
             else { launched = .failure(error ?? failure("The public Mac application failed to open.")) }
         }
-        let deadline = Date().addingTimeInterval(30)
-        while launched == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let launchDeadline = Date().addingTimeInterval(60)
+        while launched == nil && Date() < launchDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         guard let launched else { throw failure("The app launch timed out.") }
         let app = try launched.get()
         defer { app.terminate() }
@@ -33,8 +33,16 @@ struct InspectMenu {
         func children(_ element: AXUIElement) -> [AXUIElement] {
             attribute(element, "AXChildren") as? [AXUIElement] ?? []
         }
+        // NSWorkspace can return before SwiftUI has installed its command groups.
+        // Give menu construction its own window after the mounted app launches.
+        let deadline = Date().addingTimeInterval(90)
         var menus: [String: [[String: Any]]] = [:]
+        var activated = false
         repeat {
+            if app.isTerminated { throw failure("The public Mac application exited before its menus appeared.") }
+            if app.isFinishedLaunching && !activated {
+                activated = app.activate(options: [.activateAllWindows])
+            }
             if let value = attribute(target, "AXMenuBar"), CFGetTypeID(value) == AXUIElementGetTypeID() {
                 let bar = value as! AXUIElement
                 for item in children(bar) {
@@ -47,7 +55,8 @@ struct InspectMenu {
                     }
                 }
             }
-            if !menus["Selection", default: []].isEmpty && !menus["Edit", default: []].isEmpty { break }
+            if menus["Edit"]?.contains(where: { $0["title"] as? String == "Paste" }) == true,
+               menus["Selection"]?.contains(where: { $0["title"] as? String == "Explain Selection" }) == true { break }
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         } while Date() < deadline
         guard menus["Edit"]?.contains(where: { $0["title"] as? String == "Paste" }) == true,

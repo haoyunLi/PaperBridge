@@ -30,9 +30,12 @@ func nativeTableSelectionQuote() throws -> String {
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
     let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = view
+    // WebKit can suspend a background preview before its selection bridge fires.
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
     let table = "<table><thead><tr><th>Method</th><th>Score</th></tr></thead><tbody><tr><td>Attention</td><td>42</td></tr></tbody></table>"
     view.loadHTMLString(MarkdownPreviewHTMLRenderer.render(markdown: table, title: "Cell selection"), baseURL: nil)
-    let deadline = Date().addingTimeInterval(20)
+    let deadline = Date().addingTimeInterval(60)
     while quote == nil && Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
