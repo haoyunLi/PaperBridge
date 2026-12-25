@@ -35,12 +35,17 @@
 .workspace-status-rail {
   flex: none;
   max-height: min(42vh, 330px);
-  overflow-anchor: none;
-  scrollbar-gutter: stable;
   overflow: auto;
   padding: 7px 20px 0;
   background: #fffdf8;
   border-bottom: 1px solid #d8d0c4;
+}
+
+/* Messages can change as a note loses focus. Keep the update buttons
+   stationary without reserving scrollbar space in the normal reading view. */
+.workspace-status-rail:has(> .update-banner) {
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
 }
 
 .workspace-status-rail > .notice,
