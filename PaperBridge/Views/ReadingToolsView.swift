@@ -48,9 +48,7 @@ struct ParagraphQualityView: View {
                         }
                         Spacer(minLength: 0)
                         Button("Review") {
-                            viewModel.workspaceMode = .reader
-                            viewModel.displayMode = .bilingual
-                            viewModel.navigateToParagraph(issue.paragraphID)
+                            viewModel.navigateToParagraph(issue.paragraphID, revealSource: true)
                         }
                         .buttonStyle(.bordered)
                     }

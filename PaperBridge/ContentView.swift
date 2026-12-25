@@ -11,14 +11,13 @@ struct ContentView: View {
     var onShowGettingStarted: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showLookupAbove = false
     @State private var isDropTargeted = false
-    @State private var isPasteTextExpanded = false
-    @State private var hasAppeared = false
-    @FocusState private var isManualInputFocused: Bool
     @FocusState private var isReaderSearchFocused: Bool
     @State private var handledSearchFocusRequest: UUID?
     @State private var visibleReaderItemID: String?
-    @State private var positionBeforeSearch: String?
+    @State private var visibleSearchItemID: String?
     @State private var handledParagraphNavigationID: UUID?
     @State private var isDocumentDetailsExpanded = false
     @State private var isDocumentSidebarPresented = true
@@ -34,6 +33,7 @@ struct ContentView: View {
         }
         .tint(PaperBridgeTheme.accent)
         .environment(\.readingAppearance, viewModel.settings.readingAppearance.clamped)
+        .sheet(isPresented: $viewModel.isPastePresented) { PastedPaperSheet(viewModel: viewModel) }
         .sheet(isPresented: $viewModel.isLibraryPresented) { PaperLibraryView(viewModel: viewModel) }
         .sheet(isPresented: $viewModel.isGlossaryPresented) { GlossaryView(viewModel: viewModel) }
         .fileImporter(
@@ -79,15 +79,6 @@ struct ContentView: View {
         .onChange(of: viewModel.settings.minerUExecutablePath) { _, _ in
             viewModel.scheduleMinerUStatusRefresh()
         }
-        .onAppear {
-            if reduceMotion {
-                hasAppeared = true
-            } else {
-                withAnimation(.easeOut(duration: 0.45)) {
-                    hasAppeared = true
-                }
-            }
-        }
     }
 
     private func responsiveRootLayout(
@@ -111,6 +102,7 @@ struct ContentView: View {
                         set: { if viewModel.pendingImport == nil { viewModel.isInspectorPresented = $0 } }
                     )) {
                         SelectionInspectorView(viewModel: viewModel)
+                            .environment(\.colorScheme, colorScheme)
                             .inspectorColumnWidth(min: 280, ideal: 330, max: 420)
                     }
             }
@@ -135,20 +127,21 @@ struct ContentView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: viewModel.isInspectorPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: viewModel.isInspectorPresented)
     }
 
     private var documentSidebar: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 12) {
                 brandHeader
-                Button(action: viewModel.showLibrary) {
-                    Label("Paper Library", systemImage: "books.vertical")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 5).contentShape(Rectangle())
+                VStack(spacing: 4) {
+                    sidebarAction("Paper Library", icon: "books.vertical", shortcut: "⇧⌘L", action: viewModel.showLibrary)
+                    if viewModel.loadedPaper != nil && viewModel.pendingImport == nil {
+                        sidebarAction("Open PDF", icon: "doc.badge.plus", shortcut: "⌘O", action: viewModel.showImporter)
+                        sidebarAction("Paste Text", icon: "text.badge.plus", shortcut: "⇧⌘V", action: viewModel.showPasteSheet)
+                    }
                 }
-                .buttonStyle(.bordered)
-                .disabled(viewModel.pendingImport != nil)
+                .disabled(viewModel.isBusy)
 
                 if let pending = viewModel.pendingImport {
                     SidebarCard(title: "Opening Document", icon: "doc.richtext") {
@@ -159,8 +152,7 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if let paper = viewModel.loadedPaper {
-                    DisclosureGroup("Document & Import", isExpanded: $isDocumentDetailsExpanded) {
-                        sourceCard
+                    DisclosureGroup("Document Settings", isExpanded: $isDocumentDetailsExpanded) {
                         documentCard(paper)
                         languageCard
                         localStatusCard
@@ -171,7 +163,6 @@ struct ContentView: View {
                     }
                     outlineCard
                 } else {
-                    sourceCard
                     localStatusCard
                 }
             }
@@ -186,92 +177,35 @@ struct ContentView: View {
     }
 
     private var brandHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            AppIconBadge(size: 48)
-
+        HStack(spacing: 12) {
+            AppIconBadge(size: 40)
             VStack(alignment: .leading, spacing: 4) {
                 Text("PaperBridge")
-                    .font(.system(size: 25, weight: .bold, design: .serif))
-
-                Text("Papers across languages")
-                    .font(.caption)
+                    .font(.system(size: 23, weight: .semibold, design: .serif))
+                Text(viewModel.settings.aiProvider == .ollama ? "Local reading" :
+                        (viewModel.isOpenAIOptInConfirmed ? "OpenAI enabled" : "OpenAI paused"))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(PaperBridgeTheme.sidebarAccent)
-                        .frame(width: 6, height: 6)
-                    Text("Private by design")
-                        .font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(PaperBridgeTheme.sidebarAccent)
             }
         }
-        .padding(.horizontal, 2)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 
-    private var sourceCard: some View {
-        SidebarCard(title: "Source", icon: "doc.richtext") {
-            Button {
-                viewModel.showImporter()
-            } label: {
-                Label("Open PDF", systemImage: "plus.circle.fill")
-                    .frame(maxWidth: .infinity)
+    private func sidebarAction(_ title: String, icon: String, shortcut: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 20).accessibilityHidden(true)
+                Text(title)
+                Spacer(minLength: 4)
+                Text(shortcut).foregroundStyle(.secondary).font(.caption).accessibilityHidden(true)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(PaperBridgeTheme.sidebarAccent)
-            .controlSize(.large)
-
-            DisclosureGroup(isExpanded: $isPasteTextExpanded) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: manualInputBinding)
-                            .focused($isManualInputFocused)
-                            .font(.body)
-                            .scrollContentBackground(.hidden)
-                            .padding(7)
-
-                        if viewModel.manualInputText
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                            .isEmpty {
-                            Text("Paste an abstract or paper...")
-                                .font(.callout)
-                                .foregroundStyle(.tertiary)
-                                .padding(13)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .frame(height: 104)
-                    .background(
-                        PaperBridgeTheme.sidebarInput,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(PaperBridgeTheme.sidebarBorder)
-                    )
-
-                    HStack {
-                        Button("Load Text") {
-                            viewModel.loadTextInput()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!viewModel.canLoadInputText)
-
-                        Button("Clear") {
-                            viewModel.manualInputText = ""
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(viewModel.manualInputText.isEmpty || viewModel.isBusy)
-                    }
-                }
-                .padding(.top, 8)
-            } label: {
-                Label("Paste Text", systemImage: "text.badge.plus")
-                    .font(.subheadline.weight(.semibold))
-            }
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help("\(title) (\(shortcut))")
     }
 
     private func documentCard(_ paper: PaperDocument) -> some View {
@@ -298,7 +232,8 @@ struct ContentView: View {
     }
 
     private var outlineCard: some View {
-        SidebarCard(title: "Outline", icon: "list.bullet.indent") {
+        let activeID = viewModel.currentReadingSection?.id
+        return SidebarCard(title: "Outline", icon: "list.bullet.indent") {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(viewModel.documentSections) { section in
                     Button {
@@ -307,7 +242,7 @@ struct ContentView: View {
                         HStack(spacing: 8) {
                             Rectangle()
                                 .fill(
-                                    viewModel.selectedParagraphID == section.paragraphID
+                                    activeID == section.paragraphID
                                         ? PaperBridgeTheme.sidebarAccent
                                         : Color.clear
                                 )
@@ -324,7 +259,8 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .font(.callout)
-                        .padding(.vertical, 5)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -351,7 +287,8 @@ struct ContentView: View {
                             .font(.caption2)
                     }
                     .font(.callout)
-                    .padding(.vertical, 3)
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -407,6 +344,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(viewModel.isRefreshingModels)
+                .accessibilityLabel("Refresh Ollama models")
                 .help("Refresh Ollama models")
             }
 
@@ -433,7 +371,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.minerUStatus.isAvailable ? "MinerU ready" : "MinerU unavailable")
                         .font(.callout.weight(.semibold))
-                    Text(viewModel.minerUStatus.message)
+                    Text(viewModel.minerUStatus.isAvailable ? "Structured PDF extraction" : "Use the built-in PDF reader or set up MinerU.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
@@ -448,11 +386,15 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(viewModel.isRefreshingMinerU)
+                .accessibilityLabel("Check MinerU status")
+                .help(viewModel.minerUStatus.message)
             }
 
-            Label("PDFKit facsimile always available", systemImage: "doc.viewfinder")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            if viewModel.loadedPaper?.originalPDFURL != nil {
+                Label("Original PDF pages available", systemImage: "doc.viewfinder")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
 
             SettingsLink {
                 Label("Parser, Models & Settings", systemImage: "gearshape")
@@ -469,7 +411,7 @@ struct ContentView: View {
             if let pending = viewModel.pendingImport {
                 importWorkspace(pending)
             } else if viewModel.loadedPaper == nil {
-                emptyState
+                PaperImportView(viewModel: viewModel, onShowSetup: showAISetup)
             } else {
                 workspace
             }
@@ -477,7 +419,7 @@ struct ContentView: View {
         .dropDestination(for: URL.self) { items, _ in
             viewModel.handleDroppedFiles(items)
         } isTargeted: { isTargeted in
-            isDropTargeted = isTargeted
+            isDropTargeted = isTargeted && !viewModel.isBusy
         }
         .overlay {
             RoundedRectangle(cornerRadius: 16)
@@ -502,7 +444,10 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: isDropTargeted)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isDropTargeted)
+        .onChange(of: viewModel.isBusy) { _, busy in
+            if busy { isDropTargeted = false }
+        }
     }
 
     private var workspace: some View {
@@ -513,9 +458,10 @@ struct ContentView: View {
             workspaceContent
                 .id(viewModel.readingRestorationID)
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: showLookupAbove ? .topTrailing : .bottomTrailing) {
             if viewModel.isQuickLookupPresented && !viewModel.isInspectorPresented && viewModel.activeTextSelection != nil {
-                QuickSelectionView(viewModel: viewModel).padding(16)
+                QuickSelectionView(viewModel: viewModel, showAbove: $showLookupAbove)
+                    .padding(12)
             }
         }
     }
@@ -572,8 +518,8 @@ struct ContentView: View {
     }
 
     private var workspaceHeader: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .center, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 HStack(spacing: 4) {
                     Button(action: viewModel.goBackInReading) { Image(systemName: "chevron.left") }
                         .disabled(!viewModel.canGoBackInReading)
@@ -597,24 +543,23 @@ struct ContentView: View {
                 .help("Show or hide Document Sidebar (Control-Command-S)")
 
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(PaperBridgeTheme.translation)
-                            .frame(width: 5, height: 26)
+                            .frame(width: 4, height: 24)
 
-                        Text(viewModel.pendingImport?.filename ?? viewModel.loadedPaper?.name ?? "Untitled Paper")
+                        Text(viewModel.paperDisplayTitle)
                             .font(.system(size: 25, weight: .semibold, design: .serif))
                             .foregroundStyle(PaperBridgeTheme.ink)
                             .lineLimit(1)
-                            .help(viewModel.pendingImport?.filename ?? viewModel.loadedPaper?.name ?? "")
+                            .help(viewModel.paperDisplayTitle)
                     }
 
-                    Text(
-                        viewModel.pendingImport != nil ? "Opening PDF · Local document processing" :
-                        "\(viewModel.settings.sourceLanguage.displayName) → \(viewModel.settings.targetLanguage.displayName) · \(viewModel.aiProviderLabel) · \(viewModel.loadedPaper?.extractionEngine?.displayName ?? "Local parser") · \(viewModel.paragraphResults.count) blocks"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Text("\(viewModel.settings.sourceLanguage.displayName) → \(viewModel.settings.targetLanguage.displayName) · \(viewModel.aiProviderLabel)")
+                        .font(.callout)
+                        .foregroundStyle(PaperBridgeTheme.originalLabel)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
 
                 Spacer()
@@ -649,7 +594,8 @@ struct ContentView: View {
                     Image(systemName: "sidebar.right")
                 }
                 .buttonStyle(.bordered)
-                .help("Show or hide Research Inspector")
+                .help("Show or hide Research Inspector (Shift-Command-I)")
+                .accessibilityLabel(viewModel.isInspectorPresented ? "Hide Research Inspector" : "Show Research Inspector")
             }
             .disabled(viewModel.pendingImport != nil)
 
@@ -675,7 +621,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 15)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
         .background(PaperBridgeTheme.surface)
     }
 
@@ -683,7 +630,7 @@ struct ContentView: View {
         HStack(spacing: 3) {
             ForEach(ReaderWorkspaceMode.allCases) { mode in
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                         viewModel.workspaceMode = mode
                     }
                 } label: {
@@ -818,7 +765,8 @@ struct ContentView: View {
                     Image(systemName: "stop.fill")
                 }
                 .buttonStyle(.bordered)
-                .help("Cancel the current request; completed progress is saved locally")
+                .accessibilityLabel("Cancel current task")
+                .help("Cancel the current request and keep completed progress")
             }
         }
     }
@@ -841,6 +789,9 @@ struct ContentView: View {
             return viewModel.summaries == nil ? "Generate Summary" : "Summary Ready"
         case .fullTranslation:
             if let result = viewModel.connectedTranslation {
+                if viewModel.loadedPaper?.hasStructuredMarkdown == true && result.structuredBatchVersion == nil {
+                    return "Translate in Context"
+                }
                 return result.failedBatchCount > 0
                     ? "Retry Full Translation"
                     : "Full Translation Ready"
@@ -888,12 +839,10 @@ struct ContentView: View {
     private var previewWorkspace: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                statusStrip
-
                 SurfaceCard(contentPadding: 14) {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Full Document Preview")
+                            Text("Paper preview")
                                 .font(.title3.weight(.semibold))
                             Text(previewWorkspaceDescription)
                                 .font(.caption)
@@ -947,8 +896,8 @@ struct ContentView: View {
     }
 
     private var previewWorkspaceDescription: String {
-        if viewModel.loadedPaper?.extractionEngine == nil {
-            return "Your source text in a reflowable reading view. This document was not reconstructed from a PDF by MinerU."
+        if viewModel.loadedPaper?.extractionEngine == nil || viewModel.loadedPaper?.extractionEngine == .pastedText {
+            return "Text reflows to fit the reading width."
         }
         if viewModel.loadedPaper?.hasFacsimileMarkdown == true {
             return viewModel.displayMode == .sourceOnly
@@ -964,21 +913,27 @@ struct ContentView: View {
     }
 
     private var readerWorkspace: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                displayModePicker
-                searchField
-                undoButton
+        let items = viewModel.visibleReaderItems
+        let query = viewModel.readerSearchQuery
+        let current = viewModel.currentReaderMatch
+        return VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    displayModePicker
+                    searchField
+                    undoButton
+                }
+                if !query.isEmpty { searchNavigation(count: items.count) }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
             Divider()
             ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    statusStrip
-
-                    if viewModel.visibleReaderItems.isEmpty {
+                    if viewModel.isFindingParagraphs {
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 48)
+                    } else if items.isEmpty {
                         ContentUnavailableView(
                             viewModel.paragraphResults.isEmpty
                                 ? "No Selectable Text Layer"
@@ -989,20 +944,25 @@ struct ContentView: View {
                             description: Text(
                                 viewModel.paragraphResults.isEmpty
                                     ? "The original PDF remains available in Paper view. Translation without OCR requires selectable text in the PDF."
-                                    : "Try a different search term."
+                                    : "Try a shorter phrase or clear the search to return to your place."
                             )
                         )
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 48)
                     } else {
-                        ForEach(viewModel.visibleReaderItems) { item in
+                        ForEach(items) { item in
                             VStack(alignment: .leading, spacing: 16) {
                                 switch item {
                                 case .paragraph(let paragraph):
                                     if TextProcessing.standaloneSectionTitle(in: paragraph.original, sourceMarkdown: paragraph.sourceMarkdown) != nil {
                                         compactHeading(paragraph)
+                                            .overlay(alignment: .leading) {
+                                                if current?.paragraphID == paragraph.id {
+                                                    Rectangle().fill(PaperBridgeTheme.accent).frame(width: 3).offset(x: -8)
+                                                }
+                                            }
                                     } else {
-                                        paragraphCard(paragraph)
+                                        paragraphCard(paragraph, currentMatch: current?.paragraphID)
                                     }
                                 case .resource(let resource):
                                     readerResourceBlock(resource)
@@ -1016,11 +976,14 @@ struct ContentView: View {
                 .padding(22)
                 .frame(maxWidth: viewModel.settings.readingAppearance.clamped.contentWidth, alignment: .topLeading)
             }
-            .scrollPosition(id: $visibleReaderItemID, anchor: .top)
+            // The filtered list has a separate binding so it cannot overwrite the reading position.
+            .scrollPosition(id: query.isEmpty ? $visibleReaderItemID : $visibleSearchItemID, anchor: .top)
             .scrollIndicators(.visible)
             .onAppear {
                 let initialID: String?
-                if let request = viewModel.navigationRequest, request.id != handledParagraphNavigationID {
+                if !query.isEmpty {
+                    initialID = current.map { "paragraph-\($0.paragraphID)" }
+                } else if let request = viewModel.navigationRequest, request.id != handledParagraphNavigationID {
                     handledParagraphNavigationID = request.id
                     initialID = "paragraph-\(request.paragraphID)"
                 } else {
@@ -1030,13 +993,21 @@ struct ContentView: View {
                 restoreReaderPosition(initialID, using: scrollProxy)
             }
             .onChange(of: visibleReaderItemID) { _, id in
-                guard let id, viewModel.paragraphSearchText.isEmpty else { return }
+                guard let id, viewModel.readerSearchQuery.isEmpty else { return }
                 let paragraphID = id.hasPrefix("paragraph-") ? Int(id.dropFirst("paragraph-".count)) : nil
                 positionHandler(for: "reader")(ReadingPosition(paragraphID: paragraphID, readerItemID: id))
             }
-            .onChange(of: viewModel.paragraphSearchText) { old, new in
-                if old.isEmpty && !new.isEmpty { positionBeforeSearch = visibleReaderItemID }
-                if new.isEmpty, let positionBeforeSearch { visibleReaderItemID = positionBeforeSearch }
+            .onChange(of: query) { _, new in
+                visibleSearchItemID = nil
+                // An explicit jump out of the filtered list owns its destination.
+                if new.isEmpty && (viewModel.navigationRequest == nil || viewModel.navigationRequest?.id == handledParagraphNavigationID) {
+                    let position = viewModel.readingPositions["reader"]
+                    let target = position?.readerItemID ?? position?.paragraphID.map { "paragraph-\($0)" }
+                    restoreReaderPosition(target ?? visibleReaderItemID, using: scrollProxy)
+                }
+            }
+            .onChange(of: current?.paragraphID) { _, id in
+                if let id { restoreReaderPosition("paragraph-\(id)", using: scrollProxy) }
             }
             .onChange(of: viewModel.navigationRequest) { _, request in
                 guard let request else { return }
@@ -1044,12 +1015,12 @@ struct ContentView: View {
                 restoreReaderPosition("paragraph-\(request.paragraphID)", using: scrollProxy)
             }
             .onChange(of: isDocumentSidebarPresented) { _, _ in
-                restoreReaderPosition(visibleReaderItemID, using: scrollProxy)
+                restoreReaderPosition(query.isEmpty ? visibleReaderItemID : visibleSearchItemID, using: scrollProxy)
             }
             .onChange(of: viewModel.isInspectorPresented) { _, opened in
                 let selectedID = opened && viewModel.activeTextSelection?.scope == .reader
                     ? viewModel.activeTextSelection.map { "paragraph-\($0.paragraphID)" } : nil
-                restoreReaderPosition(selectedID ?? visibleReaderItemID, using: scrollProxy)
+                restoreReaderPosition(selectedID ?? (query.isEmpty ? visibleReaderItemID : visibleSearchItemID), using: scrollProxy)
             }
             }
         }
@@ -1058,10 +1029,16 @@ struct ContentView: View {
     private func restoreReaderPosition(_ itemID: String?, using proxy: ScrollViewProxy) {
         guard let itemID else { return }
         let checksum = viewModel.loadedPaper?.checksum
+        let query = viewModel.readerSearchQuery
+        let navigationID = viewModel.navigationRequest?.id
+        let restorationID = viewModel.readingRestorationID
         // A remounted ScrollView needs an explicit scroll, even when the binding ID is unchanged.
         DispatchQueue.main.async {
-            guard viewModel.workspaceMode == .reader, viewModel.loadedPaper?.checksum == checksum else { return }
-            visibleReaderItemID = itemID
+            guard viewModel.workspaceMode == .reader, viewModel.loadedPaper?.checksum == checksum,
+                  viewModel.readingRestorationID == restorationID, viewModel.readerSearchQuery == query,
+                  viewModel.navigationRequest?.id == navigationID else { return }
+            if query.isEmpty { visibleReaderItemID = itemID }
+            else { visibleSearchItemID = itemID }
             proxy.scrollTo(itemID, anchor: .top)
         }
     }
@@ -1081,11 +1058,11 @@ struct ContentView: View {
         SurfaceCard(contentPadding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Label(resourceDisplayName(resource.kind), systemImage: resourceIcon(resource.kind))
+                    Label(viewModel.resourceIndex.labels[resource.id] ?? resourceDisplayName(resource.kind), systemImage: resourceIcon(resource.kind))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(PaperBridgeTheme.translationInk)
                     Spacer()
-                    Text("PRESERVED FROM SOURCE")
+                    Text("Preserved from source")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
@@ -1171,11 +1148,13 @@ struct ContentView: View {
     private var searchField: some View {
         HStack(spacing: 4) {
             TextField(
-                "Search original or translation",
+                "Find in paper",
                 text: $viewModel.paragraphSearchText
             )
             .textFieldStyle(.roundedBorder)
             .focused($isReaderSearchFocused)
+            .onSubmit { viewModel.moveReaderMatch() }
+            .help("Find in the original and translation (⌘F)")
             .task(id: viewModel.searchFocusRequest) {
                 guard let request = viewModel.searchFocusRequest,
                       request != handledSearchFocusRequest else { return }
@@ -1197,10 +1176,58 @@ struct ContentView: View {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.borderless)
-                .help("Clear search")
+                .help("Clear search and return to your place (Esc)")
+                .accessibilityLabel("Clear search")
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func searchNavigation(count: Int) -> some View {
+        HStack(spacing: 8) {
+            if let match = viewModel.currentReaderMatch {
+                Text("\(match.index + 1) of \(count) \(count == 1 ? "paragraph" : "paragraphs")")
+                    .monospacedDigit()
+                Button { viewModel.moveReaderMatch(backward: true) } label: {
+                    Label("Previous match", systemImage: "chevron.up")
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .help("Previous matching paragraph (⇧⌘G)")
+                .disabled(count < 2)
+                Button { viewModel.moveReaderMatch() } label: {
+                    Label("Next match", systemImage: "chevron.down")
+                }
+                .keyboardShortcut("g", modifiers: .command)
+                .help("Next matching paragraph (Return or ⌘G)")
+                .disabled(count < 2)
+            } else {
+                Text(viewModel.isFindingParagraphs ? "Searching…" : "No matching paragraphs")
+            }
+            Spacer()
+            Button("Done") {
+                viewModel.paragraphSearchText = ""
+                isReaderSearchFocused = false
+            }
+            .help("End search and return to your place (Esc)")
+        }
+        .controlSize(.small)
+        .labelStyle(.iconOnly)
+        .font(.callout)
+    }
+
+    @ViewBuilder
+    private func showInContextButton(_ paragraph: ParagraphResult) -> some View {
+        if !viewModel.readerSearchQuery.isEmpty {
+            Button("Show in Context") {
+                isReaderSearchFocused = false
+                viewModel.showReaderMatchInContext(paragraph)
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel("Show paragraph \(paragraph.id) in context")
+            .help("Open paragraph \(paragraph.id) in the full paper. Go back with ⌘[.")
+        }
     }
 
     private var undoButton: some View {
@@ -1217,8 +1244,6 @@ struct ContentView: View {
     private var summaryWorkspace: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                statusStrip
-
                 if !viewModel.qualityIssues.isEmpty { ParagraphQualityView(viewModel: viewModel) }
 
                 ReadingGuideView(
@@ -1226,10 +1251,10 @@ struct ContentView: View {
                     hasText: !viewModel.paragraphResults.isEmpty,
                     translatedCount: viewModel.translatedCount,
                     paragraphCount: viewModel.paragraphResults.count,
-                    onRead: { viewModel.workspaceMode = .reader },
+                    resumeParagraph: viewModel.readingPositions["reader"]?.paragraphID,
+                    onRead: viewModel.resumeReading,
                     onOpenSource: {
-                        viewModel.workspaceMode = .preview
-                        viewModel.displayMode = .sourceOnly
+                        viewModel.showOriginalForComparison()
                     },
                     onOpenPassage: viewModel.openReadingPassage
                 )
@@ -1258,20 +1283,18 @@ struct ContentView: View {
     private var fullTranslationWorkspace: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                statusStrip
-
                 if let result = viewModel.connectedTranslation,
                    !result.text.isEmpty {
                     fullTranslationPanel(result)
                 } else {
                     generationEmptyState(
-                        title: "Connected Full Translation",
+                        title: "Full translation",
                         description: fullTranslationWorkspaceDescription,
                         icon: "text.append",
                         buttonTitle: viewModel.translationSetupMessage == nil ? "Generate Full Translation" : "Set Up Translation",
                         isEnabled: viewModel.canGenerateConnectedTranslation,
                         action: {
-                            if viewModel.translationSetupMessage != nil { onShowGettingStarted() }
+                            if viewModel.translationSetupMessage != nil { showAISetup() }
                             else { viewModel.generateConnectedTranslation() }
                         }
                     )
@@ -1292,41 +1315,6 @@ struct ContentView: View {
         return "Run an optional context-aware second pass that reads larger sections for smoother terminology and transitions."
     }
 
-    @ViewBuilder
-    private var statusStrip: some View {
-        if !viewModel.isBusy && !viewModel.statusMessage.isEmpty {
-            SurfaceCard(contentPadding: 14) {
-                VStack(alignment: .leading, spacing: viewModel.isBusy ? 9 : 0) {
-                    HStack(spacing: 10) {
-                        if viewModel.isBusy {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Circle()
-                                .fill(PaperBridgeTheme.accent)
-                                .frame(width: 7, height: 7)
-                        }
-
-                        Text(viewModel.statusMessage)
-                            .font(.callout.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if viewModel.isBusy {
-                        if viewModel.isProgressIndeterminate {
-                            ProgressView()
-                                .progressViewStyle(.linear)
-                                .tint(PaperBridgeTheme.accent)
-                        } else {
-                            ProgressView(value: viewModel.progressValue)
-                                .tint(PaperBridgeTheme.accent)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private var persistentWorkspaceStatus: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -1339,12 +1327,18 @@ struct ContentView: View {
                             .monospacedDigit()
                     }
                 } else {
-                    Spacer(minLength: 0)
+                    Text(viewModel.statusMessage)
+                        .foregroundStyle(PaperBridgeTheme.originalLabel)
+                        .lineLimit(2)
+                        .help(viewModel.statusMessage)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
                 }
                 Label(viewModel.workspaceSaveError != nil ? "Save failed" :
                       (viewModel.isNoteSavePending || viewModel.isWorkspaceSaving ? "Saving..." : "Saved on this Mac"),
                       systemImage: viewModel.workspaceSaveError != nil ? "exclamationmark.triangle" : "internaldrive")
-                    .foregroundStyle(viewModel.workspaceSaveError != nil ? Color.red : Color.secondary)
+                    .foregroundStyle(viewModel.workspaceSaveError != nil ? Color.red : PaperBridgeTheme.originalLabel)
+                    .fixedSize()
             }
             if viewModel.isBusy {
                 if viewModel.isProgressIndeterminate { ProgressView().progressViewStyle(.linear) }
@@ -1360,27 +1354,30 @@ struct ContentView: View {
             }
         }
         .font(.caption)
-        .padding(.horizontal, 20).padding(.vertical, 7)
+        .padding(.horizontal, 20).padding(.vertical, 8)
         .background(PaperBridgeTheme.surface)
     }
 
     private func compactHeading(_ paragraph: ParagraphResult) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let mode = viewModel.readerDisplayMode(for: paragraph)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
-                if viewModel.displayMode != .translationOnly || paragraph.status != .ok {
+                if mode != .translationOnly || paragraph.status != .ok {
                     SelectableAcademicText(
                         text: paragraph.original, paragraphID: paragraph.id, side: .original,
                         annotations: viewModel.annotations(for: paragraph.id, side: .original),
-                        font: NSFont(name: "NewYork-Bold", size: 21) ?? NSFont.systemFont(ofSize: 21, weight: .semibold),
+                        searchQuery: viewModel.readerSearchQuery,
+                        font: SelectableAcademicText.readingFont(size: 21, weight: .semibold),
                         navigationRequest: viewModel.annotationNavigationRequest,
                         onNavigationFailure: viewModel.reportAnnotationNavigationFailure,
                         onSelection: viewModel.captureTextSelection
                     )
                     .frame(maxWidth: .infinity, minHeight: 24)
                 }
-                if paragraph.status != .ok && viewModel.displayMode != .sourceOnly {
+                showInContextButton(paragraph)
+                if paragraph.status != .ok && mode != .sourceOnly {
                     Button(paragraph.status == .failed ? "Retry Heading" : "Translate Heading") {
-                        if viewModel.translationSetupMessage != nil { onShowGettingStarted() }
+                        if viewModel.translationSetupMessage != nil { showAISetup() }
                         else { viewModel.retryTranslation(for: paragraph.id) }
                     }.buttonStyle(.borderless).controlSize(.small).disabled(viewModel.isBusy)
                 }
@@ -1399,11 +1396,12 @@ struct ContentView: View {
                 .menuStyle(.borderlessButton).fixedSize().disabled(viewModel.isBusy)
                 .help("Heading actions").accessibilityLabel("Heading actions")
             }
-            if viewModel.displayMode != .sourceOnly && paragraph.status == .ok {
+            if mode != .sourceOnly && paragraph.status == .ok {
                 SelectableAcademicText(
                     text: paragraph.translation, paragraphID: paragraph.id, side: .translation,
                     annotations: viewModel.annotations(for: paragraph.id, side: .translation),
-                    font: NSFont(name: "NewYork-Regular", size: 19) ?? NSFont.systemFont(ofSize: 19, weight: .medium),
+                    searchQuery: viewModel.readerSearchQuery,
+                    font: SelectableAcademicText.readingFont(size: 19, weight: .medium),
                     textColor: NSColor(PaperBridgeTheme.translationInk),
                     navigationRequest: viewModel.annotationNavigationRequest,
                     onNavigationFailure: viewModel.reportAnnotationNavigationFailure,
@@ -1421,10 +1419,37 @@ struct ContentView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func paragraphCard(_ paragraph: ParagraphResult) -> some View {
+    @ViewBuilder
+    private func resourceLinks(for paragraph: ParagraphResult) -> some View {
+        let links = viewModel.resourceIndex.links(in: paragraph.original)
+        if !links.isEmpty {
+            HStack(spacing: 14) {
+                ForEach(links.prefix(2)) { link in
+                    Button { viewModel.showResource(link, from: paragraph) } label: {
+                        Label(link.label, systemImage: resourceIcon(link.kind))
+                    }
+                    .buttonStyle(.link)
+                    .help("Show \(link.label) in this paper. Use ⌘[ to return.")
+                }
+                if links.count > 2 {
+                    Menu("More (\(links.count - 2))") {
+                        ForEach(links.dropFirst(2)) { link in
+                            Button(link.label) { viewModel.showResource(link, from: paragraph) }
+                        }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(PaperBridgeTheme.accent)
+        }
+    }
+
+    private func paragraphCard(_ paragraph: ParagraphResult, currentMatch: Int?) -> some View {
+        let mode = viewModel.readerDisplayMode(for: paragraph)
         let isFirst = paragraph.id == viewModel.paragraphResults.first?.id
         let isLast = paragraph.id == viewModel.paragraphResults.last?.id
-        let isSelected = paragraph.id == viewModel.selectedParagraphID
+        let isSelected = paragraph.id == (currentMatch ?? viewModel.selectedParagraphID)
 
         return SurfaceCard(
             isHighlighted: isSelected,
@@ -1433,30 +1458,38 @@ struct ContentView: View {
         ) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack(alignment: .center, spacing: 9) {
-                    Text(String(format: "%02d", paragraph.id))
+                    Text("¶ \(paragraph.id)")
                         .font(.caption.monospacedDigit().weight(.bold))
                         .foregroundStyle(PaperBridgeTheme.accent)
 
-                    if paragraph.status == .failed {
-                        Text("FAILED")
+                    if viewModel.translatingParagraphID == paragraph.id {
+                        Text("Translating…")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(PaperBridgeTheme.accent)
+                    } else if paragraph.status == .failed {
+                        Text("Translation failed")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.red)
                     } else if paragraph.status == .pending {
-                        Text("AWAITING TRANSLATION")
+                        Text("Awaiting translation")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer()
+                    showInContextButton(paragraph)
 
-                    if paragraph.status == .failed {
+                    if paragraph.status == .failed && viewModel.translatingParagraphID != paragraph.id {
                         Button {
-                            viewModel.retryTranslation(for: paragraph.id)
+                            if viewModel.translationSetupMessage != nil { showAISetup() }
+                            else { viewModel.retryTranslation(for: paragraph.id) }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(viewModel.isBusy)
+                        .accessibilityLabel("Retry paragraph \(paragraph.id)")
                         .help("Retry this paragraph")
                     }
 
@@ -1470,6 +1503,8 @@ struct ContentView: View {
                         )
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(viewModel.bookmarkedParagraphIDs.contains(paragraph.id)
+                        ? "Remove bookmark from paragraph \(paragraph.id)" : "Bookmark paragraph \(paragraph.id)")
                     .help("Toggle bookmark")
 
                     Button {
@@ -1478,14 +1513,19 @@ struct ContentView: View {
                         Image(systemName: "lightbulb")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Explain paragraph \(paragraph.id)")
                     .help("Explain full paragraph")
 
                     Menu {
                         Button {
-                            viewModel.retryTranslation(for: paragraph.id)
+                            if viewModel.translationSetupMessage != nil { showAISetup() }
+                            else { viewModel.retryTranslation(for: paragraph.id) }
                         } label: {
-                            Label("Translate This Paragraph", systemImage: "character.book.closed")
+                            Label(paragraph.status == .ok ? "Paragraph Translated" :
+                                    (viewModel.translationSetupMessage == nil ? "Translate This Paragraph" : "Set Up Translation"),
+                                  systemImage: paragraph.status == .ok ? "checkmark" : "character.book.closed")
                         }
+                        .disabled(viewModel.isBusy || paragraph.status == .ok)
 
                         Button {
                             viewModel.beginEditingParagraph(paragraph.id)
@@ -1543,10 +1583,10 @@ struct ContentView: View {
                     }
                 }
 
-                if viewModel.displayMode != .translationOnly {
+                if mode != .translationOnly {
                     VStack(alignment: .leading, spacing: 8) {
                         languageLabel(
-                            title: "ORIGINAL",
+                            title: "Original",
                             language: viewModel.settings.sourceLanguage,
                             color: PaperBridgeTheme.originalLabel
                         )
@@ -1559,6 +1599,7 @@ struct ContentView: View {
                                 for: paragraph.id,
                                 side: .original
                             ),
+                            searchQuery: viewModel.readerSearchQuery,
                             navigationRequest: viewModel.annotationNavigationRequest,
                             onNavigationFailure: viewModel.reportAnnotationNavigationFailure,
                             onSelection: viewModel.captureTextSelection
@@ -1567,7 +1608,7 @@ struct ContentView: View {
                     }
                 }
 
-                if viewModel.displayMode == .bilingual {
+                if mode == .bilingual {
                     Rectangle()
                         .fill(
                             paragraph.status == .ok
@@ -1577,10 +1618,10 @@ struct ContentView: View {
                         .frame(height: 1)
                 }
 
-                if viewModel.displayMode != .sourceOnly {
+                if mode != .sourceOnly {
                     VStack(alignment: .leading, spacing: 8) {
                         languageLabel(
-                            title: "TRANSLATION",
+                            title: "Translation",
                             language: viewModel.settings.targetLanguage,
                             color: paragraph.status == .ok
                                 ? PaperBridgeTheme.translationInk
@@ -1596,11 +1637,14 @@ struct ContentView: View {
                                     for: paragraph.id,
                                     side: .translation
                                 ),
+                                searchQuery: viewModel.readerSearchQuery,
                                 navigationRequest: viewModel.annotationNavigationRequest,
                                 onNavigationFailure: viewModel.reportAnnotationNavigationFailure,
                                 onSelection: viewModel.captureTextSelection
                             )
                             .frame(maxWidth: .infinity, minHeight: 20)
+                        } else if viewModel.translatingParagraphID == paragraph.id {
+                            ProgressView().controlSize(.small).accessibilityLabel("Translating paragraph")
                         } else if paragraph.status == .failed {
                             Text("Translation failed for this paragraph.")
                                 .foregroundStyle(.red)
@@ -1615,7 +1659,7 @@ struct ContentView: View {
                         } else {
                             HStack {
                                 Button(viewModel.translationSetupMessage == nil ? "Translate Paragraph" : "Set Up Translation") {
-                                    if viewModel.translationSetupMessage != nil { onShowGettingStarted() }
+                                    if viewModel.translationSetupMessage != nil { showAISetup() }
                                     else { viewModel.retryTranslation(for: paragraph.id) }
                                 }
                                 .buttonStyle(.bordered)
@@ -1632,6 +1676,8 @@ struct ContentView: View {
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                 }
+
+                resourceLinks(for: paragraph)
             }
         }
     }
@@ -1712,6 +1758,12 @@ struct ContentView: View {
                         .font(.title2.weight(.semibold))
                     Spacer()
                     Text(result.targetLanguage.displayName)
+                        .foregroundStyle(.secondary)
+                }
+
+                if viewModel.loadedPaper?.hasStructuredMarkdown == true && result.structuredBatchVersion == nil {
+                    Text("This saved translation uses individual paragraphs. Choose Translate in Context for a new pass across paragraphs. Your Reader translations stay unchanged.")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
 
@@ -1806,7 +1858,6 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title.uppercased())
                 .font(.caption2.weight(.bold))
-                .tracking(0.8)
                 .foregroundStyle(
                     side == .translation
                         ? PaperBridgeTheme.translationInk
@@ -1846,167 +1897,12 @@ struct ContentView: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.caption2.weight(.bold))
-                .tracking(0.9)
                 .foregroundStyle(color)
 
             Text(language.displayName)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private var emptyState: some View {
-        ScrollView {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 56) {
-                    emptyStateCopy
-                    emptyStateWorkflow
-                        .frame(width: 370)
-                }
-
-                VStack(alignment: .leading, spacing: 34) {
-                    emptyStateCopy
-                    emptyStateWorkflow
-                }
-            }
-            .frame(maxWidth: 980, alignment: .leading)
-            .padding(.horizontal, 52)
-            .padding(.vertical, 56)
-        }
-        .opacity(hasAppeared || reduceMotion ? 1 : 0.84)
-        .offset(y: hasAppeared || reduceMotion ? 0 : 12)
-    }
-
-    private var emptyStateCopy: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            AppIconBadge(size: 72)
-
-            Text("Read papers across languages.\nKeep research local.")
-                .font(.system(size: 42, weight: .bold, design: .serif))
-                .foregroundStyle(PaperBridgeTheme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Open a PDF or paste text to build a private bilingual workspace. PDFKit keeps the original pages intact, while optional MinerU preserves headings, figures, tables, and LaTeX for structured reading.")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .lineSpacing(4)
-                .frame(maxWidth: 520, alignment: .leading)
-
-            HStack(spacing: 12) {
-                Button {
-                    viewModel.showImporter()
-                } label: {
-                    Label("Open Academic PDF", systemImage: "doc.badge.plus")
-                        .padding(.horizontal, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Text("or drop a PDF anywhere")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 18) {
-                Label("Ollama local AI", systemImage: "cpu")
-                Label("Recoverable", systemImage: "internaldrive")
-                Label("Markdown export", systemImage: "square.and.arrow.down")
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(PaperBridgeTheme.originalLabel)
-
-            HStack(spacing: 12) {
-                Button("Try a Practice Paper") { viewModel.loadSamplePaper() }
-                    .buttonStyle(.bordered)
-                    .disabled(viewModel.isBusy)
-                Button("Local AI Setup", action: onShowGettingStarted)
-                    .buttonStyle(.borderless)
-            }
-            Text("You can read and annotate before installing models. The practice paper is fictional and makes no AI requests until you ask.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var emptyStateWorkflow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Local reading flow")
-                    .font(.system(size: 22, weight: .semibold, design: .serif))
-                    .foregroundStyle(PaperBridgeTheme.ink)
-                Spacer()
-                Circle()
-                    .fill(PaperBridgeTheme.success)
-                    .frame(width: 8, height: 8)
-            }
-            .padding(20)
-
-            Divider()
-
-            workflowRow(
-                icon: "doc.viewfinder",
-                title: "Preserve the paper",
-                detail: "Original pages, formulas, figures, and layout",
-                color: PaperBridgeTheme.accent
-            )
-            workflowRow(
-                icon: "character.book.closed.fill",
-                title: "Bridge the language",
-                detail: "Natural bilingual paragraphs with local models",
-                color: PaperBridgeTheme.translationButton
-            )
-            workflowRow(
-                icon: "highlighter",
-                title: "Study in context",
-                detail: "Select, explain, highlight, note, and export",
-                color: PaperBridgeTheme.warning
-            )
-
-            Text("Local by default · Optional OpenAI analysis in Settings")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(PaperBridgeTheme.accentDark)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(PaperBridgeTheme.accentSoft)
-        }
-        .background(
-            PaperBridgeTheme.surface,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(PaperBridgeTheme.border)
-        )
-    }
-
-    private func workflowRow(
-        icon: String,
-        title: String,
-        detail: String,
-        color: Color
-    ) -> some View {
-        HStack(alignment: .top, spacing: 13) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(PaperBridgeTheme.ink)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 15)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func languagePicker(
@@ -2046,13 +1942,6 @@ struct ContentView: View {
         Binding(
             get: { viewModel.settings[keyPath: keyPath] },
             set: { viewModel.settings[keyPath: keyPath] = $0 }
-        )
-    }
-
-    private var manualInputBinding: Binding<String> {
-        Binding(
-            get: { viewModel.manualInputText },
-            set: { viewModel.manualInputText = $0 }
         )
     }
 

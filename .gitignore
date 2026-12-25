@@ -31,6 +31,7 @@ DerivedData/
 # Swift / tooling caches
 .swiftpm/
 Package.resolved
+!PaperBridge.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # Editor and local temp files
 .impeccable/

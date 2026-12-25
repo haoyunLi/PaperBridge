@@ -1,13 +1,14 @@
 import Foundation
 
 extension PaperReaderViewModel {
-    var canGoBackInReading: Bool { !readingBackHistory.isEmpty }
-    var canGoForwardInReading: Bool { !readingForwardHistory.isEmpty }
+    var canGoBackInReading: Bool { pendingImport == nil && !readingBackHistory.isEmpty }
+    var canGoForwardInReading: Bool { pendingImport == nil && !readingForwardHistory.isEmpty }
 
     private var currentReadingLocation: ReadingLocation {
         ReadingLocation(workspaceMode: workspaceMode, displayMode: displayMode,
                         selectedParagraphID: selectedParagraphID, searchText: paragraphSearchText,
-                        positions: readingPositions)
+                        searchTargetID: currentReaderMatch?.paragraphID, positions: readingPositions,
+                        readerSelection: activeTextSelection?.scope == .reader ? activeTextSelection : nil)
     }
 
     func recordReadingJump() {
@@ -19,14 +20,33 @@ extension PaperReaderViewModel {
         readingForwardHistory.removeAll()
     }
 
+    func showResource(_ link: ReaderResourceIndex.Link, from paragraph: ParagraphResult) {
+        guard pendingImport == nil, workspaceMode == .reader,
+              paragraphResults.contains(paragraph), resourceIndex.links(in: paragraph.original).contains(link) else { return }
+        if readerSearchQuery.isEmpty {
+            readingPositions["reader"] = ReadingPosition(paragraphID: paragraph.id, readerItemID: "paragraph-\(paragraph.id)")
+        } else {
+            guard visibleReaderItems.contains(.paragraph(paragraph)) else { return }
+            readerSearchTargetID = paragraph.id
+        }
+        recordReadingJump()
+        clearTextSelection()
+        annotationNavigationRequest = nil
+        navigationRequest = nil
+        paragraphSearchText = ""
+        readingPositions["reader"] = ReadingPosition(readerItemID: "resource-\(link.id)")
+        readingRestorationID = UUID()
+        persistWorkspace()
+    }
+
     func goBackInReading() {
-        guard let location = readingBackHistory.popLast() else { return }
+        guard pendingImport == nil, let location = readingBackHistory.popLast() else { return }
         readingForwardHistory.append(currentReadingLocation)
         restoreReadingLocation(location)
     }
 
     func goForwardInReading() {
-        guard let location = readingForwardHistory.popLast() else { return }
+        guard pendingImport == nil, let location = readingForwardHistory.popLast() else { return }
         readingBackHistory.append(currentReadingLocation)
         restoreReadingLocation(location)
     }
@@ -39,7 +59,13 @@ extension PaperReaderViewModel {
         displayMode = location.displayMode
         selectedParagraphID = location.selectedParagraphID
         paragraphSearchText = location.searchText
+        readerSearchTargetID = location.searchTargetID
         readingPositions = location.positions
+        if let selection = location.readerSelection, workspaceMode == .reader,
+           let paragraph = paragraphResults.first(where: { $0.id == selection.paragraphID }),
+           (selection.side == .original ? paragraph.original : paragraph.translation) == selection.context {
+            captureTextSelection(selection)
+        }
         // Recreate only the reading surface so PDF/WebKit restore their saved viewport too.
         readingRestorationID = UUID()
         persistWorkspace()
@@ -51,6 +77,19 @@ extension PaperReaderViewModel {
         readingRestorationID = UUID()
     }
 
+    var paperDisplayTitle: String {
+        if let pendingImport { return pendingImport.filename }
+        guard let paper = loadedPaper else { return "Untitled Paper" }
+        return libraryEntries.first { $0.id == paper.libraryStorageID }?.title ?? paper.suggestedLibraryTitle
+    }
+
+    func resumeReading() {
+        guard loadedPaper != nil else { return }
+        if workspaceMode != .reader { recordReadingJump() }
+        paragraphSearchText = ""
+        workspaceMode = .reader
+    }
+
     func showOriginalForComparison() {
         recordReadingJump()
         workspaceMode = .preview
@@ -59,10 +98,11 @@ extension PaperReaderViewModel {
 
     var currentReadingSection: PaperSection? {
         let paragraphID = readingPositions["reader"]?.paragraphID ?? selectedParagraphID ?? 1
-        return paperSections.first { $0.paragraphIDs.contains(paragraphID) }
+        return paperSections.last { $0.id <= paragraphID }
     }
 
     func showLibrary() {
+        libraryError = nil
         persistWorkspace()
         libraryEntries = workspaceStore.loadLibrary()
         isLibraryPresented = true
@@ -70,24 +110,46 @@ extension PaperReaderViewModel {
 
     func openLibraryPaper(_ entry: LibraryEntry) {
         guard !isBusy else { return }
-        persistWorkspace()
-        guard let saved = workspaceStore.loadWorkspace(checksum: entry.id) else {
-            errorMessage = "This saved paper could not be read. Its library entry was retained; try importing the original again."
+        libraryError = nil
+        if loadedPaper?.libraryStorageID == entry.id {
+            isLibraryPresented = false
             return
         }
-        applyLoadedPaper(saved.paper)
+        guard let saved = workspaceStore.loadWorkspace(checksum: entry.id),
+              saved.paper.libraryStorageID == entry.id else {
+            let message = "Could not open this saved paper. Its entry is intact. Try importing the original again."
+            if isLibraryPresented { libraryError = message } else { errorMessage = message }
+            return
+        }
+        guard applyLoadedPaper(saved.paper, librarySnapshot: saved) else {
+            libraryError = statusMessage
+            return
+        }
         do { try workspaceStore.updateLibraryEntry(checksum: entry.id, opened: true) }
-        catch { workspaceSaveError = error.localizedDescription }
+        catch { statusMessage = "Paper opened. Could not update the last-opened date." }
         libraryEntries = workspaceStore.loadLibrary()
         isLibraryPresented = false
     }
 
-    func updateLibraryMetadata(_ entry: LibraryEntry, title: String, tags: String) {
+    @discardableResult
+    func updateLibraryMetadata(_ entry: LibraryEntry, title: String, tags: String) -> Bool {
+        let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let values = tags.components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !label.isEmpty, label.count <= 200, Set(values).count <= 20,
+              values.allSatisfy({ $0.count <= 40 }) else {
+            libraryError = "Enter a title of 1–200 characters and up to 20 tags of 40 characters each."
+            return false
+        }
         do {
-            try workspaceStore.updateLibraryEntry(checksum: entry.id, title: title,
-                                                   tags: tags.components(separatedBy: ","))
+            try workspaceStore.updateLibraryEntry(checksum: entry.id, title: label, tags: values)
             libraryEntries = workspaceStore.loadLibrary()
-        } catch { workspaceSaveError = error.localizedDescription }
+            libraryError = nil
+            return true
+        } catch {
+            libraryError = "Could not save the label. \(error.localizedDescription)"
+            return false
+        }
     }
 
     @discardableResult

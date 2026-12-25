@@ -549,7 +549,9 @@ struct ReadingLocation: Equatable {
     let displayMode: ReaderDisplayMode
     let selectedParagraphID: Int?
     let searchText: String
+    var searchTargetID: Int? = nil
     let positions: [String: ReadingPosition]
+    var readerSelection: ReaderTextSelection? = nil
 }
 
 struct ReaderTextSelection: Hashable {
@@ -907,6 +909,18 @@ struct SummaryClaim: Identifiable, Hashable, Codable {
     let sources: [SummarySource]
 }
 
+extension PaperDocument {
+    // A pasted passage's first line is a local library label only. Keep it out
+    // of file names, model prompts and exported document titles.
+    var suggestedLibraryTitle: String {
+        guard name == "Pasted Text", extractionEngine == .pastedText else { return name }
+        let line = cleanedText.prefix(96).prefix { !$0.isNewline }
+        let title = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+        return title.isEmpty ? name : title
+    }
+}
+
 struct LibraryEntry: Identifiable, Hashable, Codable {
     let id: String
     var title: String
@@ -914,6 +928,13 @@ struct LibraryEntry: Identifiable, Hashable, Codable {
     var lastOpened: Date
     var paragraphCount: Int
     var translatedCount: Int
+
+    func matches(_ words: [Substring]) -> Bool {
+        words.allSatisfy { word in
+            title.localizedCaseInsensitiveContains(String(word)) ||
+                tags.contains { $0.localizedCaseInsensitiveContains(String(word)) }
+        }
+    }
 }
 
 struct ConnectedTranslationResult: Hashable, Codable {
@@ -923,6 +944,10 @@ struct ConnectedTranslationResult: Hashable, Codable {
     let batchCount: Int
     let failedBatchCount: Int
     let isStructuredMarkdown: Bool?
+    // Older MinerU workspaces contain stitched Reader translations. Keep those
+    // visible until an explicit full-translation request succeeds.
+    let structuredBatchVersion: Int?
+    let completedBatchResponses: [String: String]?
 
     init(
         sourceLanguage: ReaderLanguage,
@@ -930,7 +955,9 @@ struct ConnectedTranslationResult: Hashable, Codable {
         text: String,
         batchCount: Int,
         failedBatchCount: Int,
-        isStructuredMarkdown: Bool = false
+        isStructuredMarkdown: Bool = false,
+        structuredBatchVersion: Int? = nil,
+        completedBatchResponses: [String: String]? = nil
     ) {
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
@@ -938,6 +965,8 @@ struct ConnectedTranslationResult: Hashable, Codable {
         self.batchCount = batchCount
         self.failedBatchCount = failedBatchCount
         self.isStructuredMarkdown = isStructuredMarkdown
+        self.structuredBatchVersion = structuredBatchVersion
+        self.completedBatchResponses = completedBatchResponses
     }
 }
 

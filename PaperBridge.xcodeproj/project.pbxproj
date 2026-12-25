@@ -12,6 +12,7 @@
 		C30000002000000000000003 /* PaperReaderViewModel+Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000001000000000000003 /* PaperReaderViewModel+Library.swift */; };
 		C30000002000000000000004 /* ReadingToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000001000000000000004 /* ReadingToolsView.swift */; };
 		C30000002000000000000005 /* PaperLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000001000000000000005 /* PaperLibraryView.swift */; };
+		C300000020000000000000A5 /* PaperImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C300000010000000000000A5 /* PaperImportView.swift */; };
 		C30000002000000000000006 /* QuickSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000001000000000000006 /* QuickSelectionView.swift */; };
 		C20000002000000000000001 /* ReadingGuideBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000001000000000000001 /* ReadingGuideBuilder.swift */; };
 		C20000002000000000000002 /* ReadingGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000001000000000000002 /* ReadingGuideView.swift */; };
@@ -58,6 +59,7 @@
 		C30000001000000000000003 /* PaperReaderViewModel+Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaperReaderViewModel+Library.swift"; sourceTree = "<group>"; };
 		C30000001000000000000004 /* ReadingToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingToolsView.swift"; sourceTree = "<group>"; };
 		C30000001000000000000005 /* PaperLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaperLibraryView.swift"; sourceTree = "<group>"; };
+		C300000010000000000000A5 /* PaperImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaperImportView.swift"; sourceTree = "<group>"; };
 		C30000001000000000000006 /* QuickSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QuickSelectionView.swift"; sourceTree = "<group>"; };
 		C20000001000000000000001 /* ReadingGuideBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingGuideBuilder.swift; sourceTree = "<group>"; };
 		C20000001000000000000002 /* ReadingGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingGuideView.swift; sourceTree = "<group>"; };
@@ -196,6 +198,7 @@
 				C20000001000000000000002 /* ReadingGuideView.swift */,
 				C30000001000000000000004 /* ReadingToolsView.swift */,
 				C30000001000000000000005 /* PaperLibraryView.swift */,
+				C300000010000000000000A5 /* PaperImportView.swift */,
 				C30000001000000000000006 /* QuickSelectionView.swift */,
 			);
 			path = Views;
@@ -299,6 +302,7 @@
 				C30000002000000000000003 /* PaperReaderViewModel+Library.swift in Sources */,
 				C30000002000000000000004 /* ReadingToolsView.swift in Sources */,
 				C30000002000000000000005 /* PaperLibraryView.swift in Sources */,
+				C300000020000000000000A5 /* PaperImportView.swift in Sources */,
 				C30000002000000000000006 /* QuickSelectionView.swift in Sources */,
 				C20000002000000000000002 /* ReadingGuideView.swift in Sources */,
 				A10000002000000000000006 /* PDFTextExtractor.swift in Sources */,
@@ -385,7 +389,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CONFIGURATION_BUILD_DIR = "$(HOME)/Applications";
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PaperBridge/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -393,7 +397,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.10.0;
+				MARKETING_VERSION = 1.11.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.haoyunli.PaperBridge.dev;
 				PRODUCT_NAME = "PaperBridge Dev";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -407,7 +411,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PaperBridge/Info.plist;
@@ -416,7 +420,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.10.0;
+				MARKETING_VERSION = 1.11.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.haoyunli.PaperBridge;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

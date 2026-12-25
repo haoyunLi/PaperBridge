@@ -8,6 +8,7 @@ struct SelectionInspectorView: View {
 
     @ObservedObject var viewModel: PaperReaderViewModel
     var placement: Placement = .sidebar
+    @FocusState private var isNoteFocused: Bool
 
     var body: some View {
         Group {
@@ -17,12 +18,13 @@ struct SelectionInspectorView: View {
                 sidebarBody
             }
         }
+        .foregroundStyle(PaperBridgeTheme.ink)
         .background(PaperBridgeTheme.canvas)
         .onDisappear { viewModel.finishNoteEditing() }
     }
 
     private var sidebarBody: some View {
-        ScrollView {
+        selectionScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 inspectorHeader
                 selectionContent
@@ -30,24 +32,42 @@ struct SelectionInspectorView: View {
             }
             .padding(18)
         }
-        .scrollIndicators(.visible)
+    }
+
+    // A focused TextEditor can sit below the visible part of a short drawer.
+    // Only an explicit note command moves the scroll position.
+    private func selectionScrollView<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let body = content()
+        return ScrollViewReader { proxy in
+            ScrollView { body }
+                .scrollIndicators(.visible)
+                .task(id: viewModel.noteFocusRequest) {
+                    guard let request = viewModel.noteFocusRequest,
+                          let identity = viewModel.activeTextSelection?.identity else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, viewModel.noteFocusRequest == request,
+                          viewModel.activeTextSelection?.identity == identity else { return }
+                    proxy.scrollTo(identity, anchor: .center)
+                    isNoteFocused = true
+                    viewModel.noteFocusRequest = nil
+                }
+        }
     }
 
     private var bottomDrawerBody: some View {
         VStack(spacing: 0) {
             inspectorHeader
-                .padding(.horizontal, 18)
-                .padding(.vertical, 11)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
 
             Divider()
 
             HStack(spacing: 0) {
-                ScrollView {
+                selectionScrollView {
                     selectionContent
                         .padding(14)
                 }
                 .frame(maxWidth: .infinity)
-                .scrollIndicators(.visible)
 
                 Divider()
 
@@ -85,27 +105,29 @@ struct SelectionInspectorView: View {
     }
 
     private var inspectorHeader: some View {
-        HStack(alignment: .center, spacing: 10) {
-            AppIconBadge(size: 34)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Research Inspector")
-                    .font(.system(size: 19, weight: .semibold, design: .serif))
-                    .foregroundStyle(PaperBridgeTheme.ink)
-
-                Text("Selection, explanation, highlights, and notes")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Text("Research Inspector")
+                .font(.system(size: 17, weight: .semibold, design: .serif))
+                .foregroundStyle(PaperBridgeTheme.ink)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if viewModel.activeTextSelection != nil {
+                Button(action: viewModel.editSelectionNote) {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Edit selection note")
+                .help("Edit selection note (Shift-Command-N)")
             }
-
-            Spacer()
 
             Button {
                 viewModel.undoAnnotationChange()
             } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
+            .buttonStyle(.borderless)
             .disabled(!viewModel.canUndoAnnotationChange)
+            .accessibilityLabel("Undo highlight or note change")
             .help("Undo last highlight or note change")
 
             Button {
@@ -139,12 +161,13 @@ struct SelectionInspectorView: View {
 
                 Text(selection.side.displayName)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
+                LookupCopyButton(text: selection.text, label: "Copy selected text")
             }
 
             Text(selection.text)
                 .font(.system(size: 15, weight: .regular, design: .serif))
-                .lineLimit(8)
+                .lineLimit(placement == .bottomDrawer ? 3 : 8)
                 .textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,9 +185,9 @@ struct SelectionInspectorView: View {
                     Label("Translate", systemImage: "character.book.closed")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(PaperBridgeTheme.translationButton)
+                .buttonStyle(InspectorActionStyle(translates: true))
                 .disabled(!viewModel.canLookupSelection)
+                .help("Translate only the selected text into \(viewModel.selectionTargetLanguage.displayName)")
 
                 Button {
                     viewModel.explainTextSelection()
@@ -172,8 +195,10 @@ struct SelectionInspectorView: View {
                     Label("Explain", systemImage: "lightbulb")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(InspectorActionStyle())
                 .disabled(!viewModel.canLookupSelection)
+                .help("Explain the selection in \(viewModel.explanationLanguage.displayName)")
+                LookupLanguageMenu(language: $viewModel.explanationLanguage)
             }
 
             if viewModel.isSelectionLookupBusy {
@@ -182,7 +207,7 @@ struct SelectionInspectorView: View {
                         .controlSize(.small)
                     Text(viewModel.selectionLookupStatus)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PaperBridgeTheme.originalLabel)
                     Spacer()
                     Button("Cancel") {
                         viewModel.cancelSelectionLookup()
@@ -197,7 +222,7 @@ struct SelectionInspectorView: View {
             } else if !viewModel.selectionLookupStatus.isEmpty {
                 Text(viewModel.selectionLookupStatus)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
             }
 
             if !viewModel.selectionTranslation.isEmpty {
@@ -221,10 +246,9 @@ struct SelectionInspectorView: View {
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                Text("HIGHLIGHT")
-                    .font(.caption2.weight(.bold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
+                Text("Highlight")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
 
                 HStack(spacing: 10) {
                     ForEach(PaperHighlightColor.allCases) { color in
@@ -264,16 +288,16 @@ struct SelectionInspectorView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("NOTE")
-                    .font(.caption2.weight(.bold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
+                Text("Note")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
 
                 TextEditor(text: Binding(
                     get: { viewModel.noteText(for: selection) },
                     set: { viewModel.updateSelectionNote($0, for: selection, paperChecksum: checksum) }
                 ))
                     .id(selection.identity)
+                    .focused($isNoteFocused)
                     .accessibilityLabel("Note for selected passage")
                     .font(.body)
                     .scrollContentBackground(.hidden)
@@ -285,19 +309,20 @@ struct SelectionInspectorView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(PaperBridgeTheme.border)
+                            .strokeBorder(isNoteFocused ? PaperBridgeTheme.accent : PaperBridgeTheme.border,
+                                          lineWidth: isNoteFocused ? 2 : 1)
                     )
 
                 HStack {
                     Text(viewModel.workspaceSaveError != nil ? "Not saved to disk" :
                          (viewModel.isNoteSavePending || viewModel.isWorkspaceSaving ? "Saving note..." : "Notes save automatically"))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(PaperBridgeTheme.originalLabel)
                     Spacer()
                     Button("Save Now") {
                         viewModel.finishNoteEditing()
                         viewModel.flushPendingSaves()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(InspectorActionStyle())
                 }
             }
         }
@@ -318,12 +343,12 @@ struct SelectionInspectorView: View {
                 .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(PaperBridgeTheme.accent)
 
-            Text("Select text in any reading workspace.")
+            Text("Select a word or passage")
                 .font(.headline)
 
-            Text("PaperBridge captures selections from Paper, Reader, AI summaries in Overview, and Full Translation so you can translate, explain, highlight, or attach a note in one inspector.")
+            Text("Select text in a paper, translation or summary to translate, explain or highlight it. Press ⇧⌘N to write a note.")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(PaperBridgeTheme.originalLabel)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
@@ -335,9 +360,8 @@ struct SelectionInspectorView: View {
 
     private var paragraphExplanationPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("PARAGRAPH EXPLANATION")
-                .font(.caption2.weight(.bold))
-                .tracking(0.9)
+            Text("Paragraph explanation")
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(PaperBridgeTheme.accent)
 
             if let paragraph = viewModel.selectedParagraph {
@@ -345,27 +369,35 @@ struct SelectionInspectorView: View {
                     Text("Paragraph \(paragraph.id)")
                         .font(.headline)
                     Spacer()
-                    Picker("Language", selection: $viewModel.explanationLanguage) {
-                        ForEach(ReaderLanguage.allCases) { language in
-                            Text(language.displayName).tag(language)
-                        }
+                    Menu {
+                        Picker("Language", selection: $viewModel.explanationLanguage) {
+                            ForEach(ReaderLanguage.allCases) { language in
+                                Text(language.displayName).tag(language)
+                            }
+                        }.pickerStyle(.inline)
+                    } label: {
+                        Text(viewModel.explanationLanguage.displayName)
+                            .lineLimit(1)
+                            .foregroundStyle(PaperBridgeTheme.ink)
                     }
-                    .labelsHidden()
+                    .menuStyle(.borderlessButton)
+                    .accessibilityLabel("Explanation language")
+                    .accessibilityValue(viewModel.explanationLanguage.displayName)
                     .frame(maxWidth: 150)
                 }
 
                 Text(paragraph.previewText)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
                     .lineLimit(4)
 
                 Button {
                     viewModel.explainSelectedParagraph()
                 } label: {
-                    Label("Explain Full Paragraph", systemImage: "sparkles")
+                    Label("Explain Full Paragraph", systemImage: "text.bubble")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(InspectorActionStyle())
                 .disabled(!viewModel.canExplain)
 
                 if !viewModel.explanationText.isEmpty {
@@ -378,7 +410,7 @@ struct SelectionInspectorView: View {
             } else {
                 Text("Choose a paragraph's lightbulb button to explain the full paragraph.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
             }
         }
         .padding(14)
@@ -395,14 +427,13 @@ struct SelectionInspectorView: View {
     private var savedAnnotationsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SAVED ANNOTATIONS")
-                    .font(.caption2.weight(.bold))
-                    .tracking(0.9)
+                Text("Saved annotations")
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(PaperBridgeTheme.accent)
                 Spacer()
                 Text("\(viewModel.annotations.count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PaperBridgeTheme.originalLabel)
             }
 
             ForEach(viewModel.annotations.sorted { $0.createdAt > $1.createdAt }) { annotation in
@@ -426,7 +457,7 @@ struct SelectionInspectorView: View {
                         if annotation.needsReview == true {
                             Label("Source changed · note preserved", systemImage: "exclamationmark.triangle")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(PaperBridgeTheme.originalLabel)
                         }
                         Text(annotation.quote)
                             .font(.caption)
@@ -436,13 +467,14 @@ struct SelectionInspectorView: View {
                         if !annotation.note.isEmpty {
                             Text(annotation.note)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(PaperBridgeTheme.originalLabel)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
                     }
-                    .padding(9)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                     .background(
                         PaperBridgeTheme.surface,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -470,9 +502,13 @@ struct SelectionInspectorView: View {
         background: Color = PaperBridgeTheme.accentSoft
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(accent)
+            HStack {
+                Label(title, systemImage: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                Spacer()
+                LookupCopyButton(text: text, label: "Copy \(title.lowercased())")
+            }
 
             Text(text)
                 .font(.callout)
@@ -488,4 +524,25 @@ struct SelectionInspectorView: View {
         )
     }
 
+}
+
+// The native trailing inspector can use a different AppKit appearance from
+// the reader. Resolve each label and its surface from the same SwiftUI theme.
+private struct InspectorActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var translates = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.medium))
+            .foregroundStyle(translates ? Color.white : PaperBridgeTheme.ink)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 26)
+            .background(translates ? PaperBridgeTheme.translationButton : PaperBridgeTheme.inset,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(translates ? Color.clear : PaperBridgeTheme.border))
+            .contentShape(Rectangle())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.72 : 1)
+    }
 }

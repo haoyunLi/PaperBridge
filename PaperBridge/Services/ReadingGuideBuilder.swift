@@ -18,23 +18,16 @@ enum ReadingGuideBuilder {
     }
 
     private static let topics = [
-        Topic(id: "question", title: "The research question", question: "What problem does this paper address?", headings: ["abstract", "introduction", "background", "摘要", "引言", "背景"]),
-        Topic(id: "method", title: "The approach", question: "How did the authors investigate it?", headings: ["method", "methods", "methodology", "materials and methods", "approach", "model", "architecture", "方法", "材料与方法"]),
-        Topic(id: "evidence", title: "The evidence", question: "Which experiments support the claims?", headings: ["results", "experiments", "evaluation", "experimental results", "结果", "实验"]),
+        Topic(id: "question", title: "The research question", question: "What problem does this paper address?", headings: ["abstract", "introduction", "background", "摘要", "引言", "背景", "研究背景"]),
+        Topic(id: "method", title: "The approach", question: "How did the authors investigate it?", headings: ["method", "methods", "methodology", "materials and methods", "approach", "model", "architecture", "方法", "研究方法", "材料与方法"]),
+        Topic(id: "evidence", title: "The evidence", question: "Which experiments support the claims?", headings: ["results", "experiments", "evaluation", "experimental results", "结果", "实验", "实验结果"]),
         Topic(id: "limits", title: "Interpretation and limits", question: "Where should the conclusions be treated cautiously?", headings: ["limitations", "discussion", "limitations and discussion", "讨论", "局限性"]),
         Topic(id: "conclusion", title: "The takeaway", question: "What do the authors conclude?", headings: ["conclusion", "conclusions", "concluding remarks", "结论"]),
     ]
 
-    static func build(for paper: PaperDocument) -> [ReadingGuideEntry] {
+    static func build(for paper: PaperDocument, detected: [Int: String]? = nil) -> [ReadingGuideEntry] {
         guard !paper.paragraphs.isEmpty else { return [] }
-        var headings: [Int: String] = [:]
-        for segment in paper.markdownSegments ?? [] where segment.kind == .heading && !segment.isReference {
-            if let id = segment.paragraphID, id > 0, id <= paper.paragraphs.count,
-               let title = segment.analysisText { headings[id] = title }
-        }
-        for (index, paragraph) in paper.paragraphs.enumerated() where headings[index + 1] == nil {
-            if let heading = TextProcessing.detectedSectionTitle(in: paragraph) { headings[index + 1] = heading }
-        }
+        let headings = detected ?? PaperReadingAnalysis.headings(in: paper)
         let ordered = headings.sorted { $0.key < $1.key }
         var entries: [ReadingGuideEntry] = []
         for topic in topics {
@@ -43,7 +36,9 @@ enum ReadingGuideBuilder {
             // Only quote inside the detected section; never borrow evidence from the next one.
             guard let sourceID = (match.key..<end).first(where: { id in
                 let text = paper.paragraphs[id - 1].trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.count >= 40 && normalized(text) != normalized(headings[id] ?? "")
+                // A complete Chinese sentence is often shorter than 40 characters.
+                let minimumLength = text.prefix(40).filter { ("\u{4E00}"..."\u{9FFF}").contains($0) }.count >= 12 ? 18 : 40
+                return text.count >= minimumLength && normalized(text) != normalized(headings[id] ?? "")
             }) else { continue }
             entries.append(ReadingGuideEntry(id: topic.id, title: topic.title, question: topic.question,
                 sectionTitle: match.value, paragraphID: sourceID, excerpt: paper.paragraphs[sourceID - 1]))
@@ -67,11 +62,13 @@ enum ReadingGuideBuilder {
         return names.contains { title == $0 || title.hasPrefix($0 + ":") || title.hasPrefix($0 + " and ") }
     }
 
+    static let sampleExcerpt = "Reading a paper across languages involves more than translating its sentences. Readers need to connect a claim to the method and evidence that support it."
+
     static let sampleParagraphs = [
         "Abstract",
         "This is a fictional practice document, not a published study. Use it to explore source-linked reading, translation, highlights, and notes without importing a personal paper.",
         "1 Introduction",
-        "Reading a paper across languages involves more than translating its sentences. Readers need to connect a claim to the method and evidence that support it.",
+        sampleExcerpt,
         "2 Methods",
         "Start with the reading map, then open the linked source passage. Translate one paragraph when needed, or translate the whole document with a local Ollama model.",
         "3 Results",

@@ -5,17 +5,18 @@ struct ReadingGuideView: View {
     let hasText: Bool
     let translatedCount: Int
     let paragraphCount: Int
+    let resumeParagraph: Int?
     let onRead: () -> Void
     let onOpenSource: () -> Void
     let onOpenPassage: (ReadingGuideEntry) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Find your way into the paper.")
-                        .font(.system(size: 30, weight: .semibold, design: .serif))
-                    Text("A map of detected sections with exact source excerpts. No model is used, and these passages are not an AI summary.")
+                    Text("Reading map")
+                        .font(.system(size: 26, weight: .semibold, design: .serif))
+                    Text("Open an excerpt in Reader to see it in context. These passages come directly from the paper.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -23,7 +24,7 @@ struct ReadingGuideView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 12) {
-                Button("Start Reading", action: onRead)
+                Button(resumeParagraph.map { "Resume at ¶ \($0)" } ?? "Start Reading", action: onRead)
                     .buttonStyle(.borderedProminent)
                     .disabled(!hasText)
                 Button("View Original", action: onOpenSource)
@@ -60,12 +61,12 @@ struct ReadingGuideView: View {
                         .lineSpacing(4)
                         .lineLimit(4)
                         .textSelection(.enabled)
-                    Text("SOURCE EXCERPT · \(entry.sectionTitle)")
+                    Text("Source · \(entry.sectionTitle)")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(PaperBridgeTheme.originalLabel)
                 }
             }
-            Text("Missing sections are not invented. Headings and reading order depend on extraction; verify scientific claims against the source.")
+            Text("Only detected sections appear here. Check the original if a heading or passage looks out of place.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
