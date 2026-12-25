@@ -14,6 +14,10 @@
 - 对 BERT 的两页扫描件跨页重建段落，保留 TriviaQA 与 0.1–0.4 F1。分别从该段跳转到原 PDF 两页，再返回查看译文。模型曾将 ensemble system 译成「组装系统」。将同一段粘贴到新论文，保存 ensembling、ensemble system 和 finetuning data 三个术语，重译后采用「模型集成」「集成系统」「微调数据」。重启后保存的结果不变。[跨页翻译](tests/live-ocr-continuation.cjs) · [术语操作](tests/terminology-e2e.cjs)
 - 在设置中修改 Ollama 路径，不点刷新。实际 HTTPS 本地代理收到模型清单请求，4B 完成翻译，重启保留结果。[本机端点](tests/live-local-endpoint.cjs)
 
+## 2026-12-25 · 图片后面的实验结果
+
+0.2.164 打包版以一段并列的两张图和下一段图文混排的实验结果为输入。两张图各自显示 Panel A、Panel B，下一段以括号结尾的英文被识别为可译正文。TranslateGemma 4B 收到 1 次请求，输入不含内嵌图片数据。结果保留原图片和「在 300 K 下，能量增加了 12.5% (p = 0.05)」。重开后两张图的图注都可见。
+
 ## 用原文核对段落解释
 
 原生 Mac 1.10.0 在同一个段落依次用英文解释、重复解释、改用简体中文、切回英文，真实 4B 模型共收到两次请求。Windows 0.2.158 仅前两次点击就发出两次请求。0.2.159 用原文、解释语言、服务和模型确定能否复用；单独的「Generate new explanation」可以重新生成。对已保存的在线解释，关闭本次云端授权后仍可查看。[Mac 操作与模型计数](https://github.com/haoyunLi/PaperBridge/actions/runs/46157540435) · [段落操作回归](tests/reader-actions-e2e.cjs) · [在线权限回归](tests/openai-settings-e2e.cjs)

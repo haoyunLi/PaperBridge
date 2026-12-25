@@ -19,7 +19,8 @@ on:
 
 jobs:
   mac-reference:
-    runs-on: macos-15
+    # The published Mac app is universal. Use the same Intel pool as the Mac model tests.
+    runs-on: macos-15-intel
     permissions:
       contents: read
     steps:

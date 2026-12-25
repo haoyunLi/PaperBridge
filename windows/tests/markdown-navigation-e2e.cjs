@@ -11,7 +11,13 @@ async function run() {
   const artifacts = path.join(root, 'test-artifacts');
   fs.mkdirSync(artifacts, { recursive: true });
   const dir = fs.mkdtempSync(path.join(artifacts, 'markdown-navigation-'));
-  const markdown = fs.readFileSync(path.join(__dirname, 'mac-parity', 'markdown-navigation.md'), 'utf8');
+  const panel = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, 'mac-parity/tabbed/images/page_2_chart_5.jpg')).toString('base64');
+  const markdown = [
+    fs.readFileSync(path.join(__dirname, 'mac-parity', 'markdown-navigation.md'), 'utf8'),
+    '[Water](#h-2-o-吸收-1) · [Legacy](#h2o-吸收-1) · [Estimator](#model-x_1)',
+    '## H<sub>2</sub>O 吸收', 'Sample A', '## H<sub>2</sub>O 吸收', 'Sample B',
+    '## Model $x_1$', '![Panel A](' + panel + ') ![图 B](' + panel + ')'
+  ].join('\n\n');
   const { parsedMarkdownBlocks } = await import('../src/academicMarkdown.mjs');
   const blocks = parsedMarkdownBlocks(markdown).map(block => ({
     ...block, translation: block.text, translationMarkdown: block.sourceMarkdown, status: 'ok'
@@ -42,8 +48,19 @@ async function run() {
     await page.locator('.document-preview').waitFor();
     await page.waitForFunction(() => document.querySelector('.main-scroll')?.getAttribute('aria-busy') === 'false');
     const scroll = () => page.locator('.main-scroll').evaluate(host => host.scrollTop);
+    const figures = page.locator('.document-preview figure');
+    assert.deepEqual(await figures.locator('figcaption').allTextContents(), ['Panel A', '图 B']);
+    await page.waitForFunction(() => {
+      const images = document.querySelectorAll('.document-preview figure img');
+      return images.length === 2 && [...images].every(image => image.naturalWidth);
+    });
     for (const side of ['source', 'translation']) {
       const passages = page.locator(`.document-preview [data-paper-kind="${side}"]`);
+      for (const label of ['Water', 'Legacy', 'Estimator']) {
+        await passages.getByRole('link', { name: label, exact: true }).press('Enter');
+        const heading = label === 'Estimator' ? passages.locator('h2:has(.katex)') : passages.locator('h2:has(sub)').last();
+        assert.equal(await heading.evaluate(element => document.activeElement === element), true, side + ' ' + label);
+      }
       for (const { label, id: fragment, heading } of cases) {
         const link = passages.getByRole('link', { name: label, exact: true });
         assert.equal(decodeURIComponent((await link.getAttribute('href')).slice(1)), fragment);
@@ -165,7 +182,25 @@ async function run() {
       assert.ok(Math.abs(after.y - before.y) < 3 && Math.abs(after.x - before.x) < 3,
         'Restoring the full translation must keep the same row and visible column: ' + JSON.stringify({ before, after }));
     }
-    console.log(JSON.stringify({ fullTable: process.argv.includes('--full-table'), table: process.argv.includes('--table'), jumps: cases.length * 2, scrollRestored: true, modes: process.argv.includes('--modes'), reflow: process.argv.includes('--reflow'), native: Boolean(process.env.PAPERBRIDGE_MAC_REFERENCE) }));
+    await openWorkspaceView(page, 'Paper');
+    const show = page.getByRole('button', { name: 'Show Research Inspector', exact: true });
+    if (await show.isVisible()) await show.click();
+    const caption = page.locator('.document-preview figure figcaption').last();
+    await caption.scrollIntoViewIfNeeded();
+    await caption.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const note = 'Verify the second panel.';
+    await page.locator('.inspector textarea').fill(note);
+    await page.getByRole('button', { name: 'Save note', exact: true }).click();
+    await closeWindow(app); app = await open(); page = await app.firstWindow();
+    await page.locator('.annotation-row').filter({ hasText: note }).locator('.annotation-navigate').click();
+    await page.waitForFunction(() => getSelection().toString() === '图 B');
+    assert.equal(await page.locator('.inspector textarea').inputValue(), note);
+    console.log(JSON.stringify({ fullTable: process.argv.includes('--full-table'), table: process.argv.includes('--table'), jumps: (cases.length + 3) * 2, captionRestored: true, scrollRestored: true, modes: process.argv.includes('--modes'), reflow: process.argv.includes('--reflow'), native: Boolean(process.env.PAPERBRIDGE_MAC_REFERENCE) }));
   } finally { await app?.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

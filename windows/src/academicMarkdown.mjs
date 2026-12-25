@@ -1,6 +1,6 @@
 import { parseFragment } from 'parse5';
 import { structuredBlockSource, mayContainIndentedOrNestedCode } from '../electron/markdown-code-context.mjs';
-import { parseMarkdown, renderedMarkdownText } from './markdownRendering.mjs';
+import { panelImages, parseMarkdown, renderedMarkdownText } from './markdownRendering.mjs';
 import { protectMarkdown } from './prompts.mjs';
 import { referenceBlockIds, referenceCoverageVersion } from './references.mjs';
 import { commonOutputLanguage, normalizeOutputLanguage } from './outputLanguages.mjs';
@@ -224,13 +224,25 @@ export function analysisSourceText(block) {
   return result;
 }
 
+// The bytes in an embedded figure do not affect Markdown structure.
+function compactImageData(source) {
+  return source.replace(/(data:image\/[\w.+-]+;base64,)[A-Za-z0-9+/=]{512,}/gi, '$1AA==');
+}
+
+function isImageLine(value) {
+  if (/^<img(?=[\s/>])/i.test(value)) return !value.replace(htmlImage, '').trim();
+  if (!value.startsWith('![') || !value.endsWith(')')) return false;
+  const nodes = parseMarkdown(compactImageData(value)).children;
+  return nodes.length === 1 && Boolean(panelImages(nodes[0]));
+}
+
 function segmentKind(lines, index) {
   const value = lines[index].trim();
   if (!value) return null;
   if (/^(?:```|~~~)/.test(value)) return 'code';
   if (/^(?:\$\$|\\\[)/.test(value)) return 'formula';
   if (/^<(?:table|figure|details|div|p|pre)\b/i.test(value)) return value.toLowerCase().startsWith('<table') ? 'table' : 'html';
-  if (/^!\[[^\]]*\]\([^\n]+\)\s*$/.test(value) || /^<img(?=[\s/>])/i.test(value) && !value.replace(htmlImage, '').trim()) return 'image';
+  if (isImageLine(value)) return 'image';
   if (/^#{1,6}\s+/.test(value)) return 'heading';
   if (value.includes('|')) {
     const delimiter = lines[index + 1]?.trim();
@@ -314,8 +326,7 @@ function takeHtmlResource(lines, start, tag) {
 function containerCodeBlocks(source) {
   const blocks = new Map();
   if (!mayContainIndentedOrNestedCode(source)) return blocks;
-  // Only line boundaries are needed here. Large embedded figures do not affect block structure.
-  const outline = source.replace(/(data:image\/[\w.+-]+;base64,)[A-Za-z0-9+/=]{512,}/gi, '$1AA==');
+  const outline = compactImageData(source);
   const containsCode = node => node.type === 'code' || Boolean(node.children?.some(containsCode));
   const onlyCode = node => node.type === 'code' || ['list', 'listItem', 'blockquote'].includes(node.type) && node.children.every(onlyCode);
   for (const node of parseMarkdown(outline).children) {
@@ -426,6 +437,10 @@ export function markdownBlockKind(block) {
 export function savedResourceLayoutIssue(block) {
   const source = block.sourceMarkdown;
   if (!source) return '';
+  if (block.resource && (!block.markdownKind || block.markdownKind === 'image') &&
+    /^!\[[^\]]*\]\([^\n]+\)\s*$/.test(source) && !isImageLine(source.trim())) {
+    return 'This saved figure includes paragraph text. Choose the original PDF to recover the text in a new copy.';
+  }
   if ((!block.markdownKind || block.markdownKind === 'paragraph') && !block.resource && source.includes('|')
     && /\n[ \t|:]*-{3}/.test(source) && parsedMarkdownSegments(source).some(segment => segment.kind === 'table')) {
     return 'This saved paragraph contains a Markdown table. Choose the original PDF to extract the table in a new copy.';

@@ -14,6 +14,8 @@
 | [资料库翻译进度](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/WorkspaceStore.swift#L150-L151) | 0.2.163 用可翻译段落作为分母，排除资源和参考文献。旧论文自动重算，保留标签及阅读记录。 | [资料库迁移](tests/library-recovery.test.cjs) · [桌面计数](tests/last-opened-e2e.cjs) |
 | [从备份恢复](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/WorkspaceStore.swift#L229-L252) | 0.2.163 在设置、术语和最近论文的主文件格式有效而字段类型错误时优先读取完整备份。重新保存不会用损坏记录覆盖备份。 | [旧格式和损坏数据](tests/storage.test.cjs) |
 | [摘要引文核实](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/SummaryEvidence.swift#L64-L73) | 0.2.163 在线摘要只链接能与原文核对的引文，无效引文不触发额外云端补查。分批、合并和翻译仍会各自生成请求。Ollama 可在本机补查。 | [在线模拟请求计数](tests/openai-settings-e2e.cjs) · [本地引文补查](tests/summary-e2e.cjs) |
+| [科学标题和并列图注](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Utilities/MarkdownPreviewHTMLRenderer.swift) | 0.2.164 按源标题定位含下标、公式、中文或重名章节的链接，兼容旧片段。并排图各自显示图注，可分别选中、记笔记并重开。 | [双语跳转及重启](tests/markdown-navigation-e2e.cjs) |
+| [图文混排与附件导出](https://github.com/haoyunLi/PaperBridge/blob/16e01ac42ef03bc7150365ebcf4aca5cd89f5e1d/PaperBridge/Services/MarkdownBundleExporter.swift) | 0.2.164 保留图后以括号结尾的正文。带转义标题和尖括号路径的图片、附件在迁移后仍可读取。旧版已误分类的正文可从原 PDF 解析为新副本，保留旧批注。 | [图文段落](tests/markdown-quality.test.cjs) · [ZIP 和搬移](tests/mineru-output.test.cjs) |
 
 | 剩余项目 | 已实测 | 仍待验证或完成 |
 | --- | --- | --- |

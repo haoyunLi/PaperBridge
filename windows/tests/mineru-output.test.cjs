@@ -260,6 +260,67 @@ test('wrapped and reference-style assets survive import, separate Reader blocks 
   assert.equal(fs.readFileSync(path.join(moved, 'assets/source/protocol/series/测量 2.csv'), 'utf8'), 'trial');
 });
 
+test('Escaped titles and angle-bracket destinations retain their files after ZIP import and bundle relocation', async t => {
+  const file = fixture(t);
+  const id = '5'.repeat(64);
+  const { parseMarkdown } = await import('../src/markdownRendering.mjs');
+  const link = text => parseMarkdown(text).children[0].children[0];
+  const cases = [
+    ['![Panel](figures/panel.png "Top \\"A\\" reading")', 'figures/panel.png'],
+    ["[Table](tables/x.csv 'Authors\\' measurements')", 'tables/x.csv'],
+    ['[Chart](tables/y.csv (Trial \\(A\\)))', 'tables/y.csv'],
+    ['[Plot](<figures/Trial 1.csv> "Trial \\"A\\"")', 'figures/Trial 1.csv'],
+    ['![Panel](<images/A&amp;B.png>)', 'images/A&B.png'],
+    ['![Panel](<images/A\\(1\\).png>)', 'images/A(1).png'],
+    ['[Data](<tables/α &amp; β.csv?run=2#rows>)', 'tables/α & β.csv'],
+    ['[Literal](<data/A%252FB&amp;C.csv>)', 'data/A%2FB&C.csv']
+  ];
+  // Separate inputs ensure one complex destination cannot mask a missed case in another.
+  for (const [index, [markdown, name]] of cases.entries()) {
+    const bytes = Buffer.from('original file ' + index);
+    const zip = file('case-' + index + '.zip', archive([
+      { name: 'markdown.md', content: markdown }, { name, content: bytes, deflated: true }
+    ]));
+    const source = await unpackMineruArchive(zip, file('parse-' + index), () => {});
+    assert.deepEqual(fs.readFileSync(path.join(path.dirname(source), name)), bytes, markdown);
+    const saved = readMineruMarkdown(source);
+    if (markdown.startsWith('!')) assert.ok(saved.includes('data:image/png;base64,' + bytes.toString('base64')), markdown);
+    else assert.equal(saved, markdown);
+    const mineruResourceId = keepMineruResult(file('.'), id, source, saved);
+    const paper = { id, sourceMode: 'mineru', mineruMarkdown: saved, mineruResourceId };
+    const restored = findPaperMineruMarkdown(file('.'), paper);
+    const bundle = writeBundle(file('.'), paper, [
+      { name: 'Original', content: markdown }, { name: 'Saved', content: saved }
+    ], null, path.dirname(restored));
+    assert.deepEqual(bundle.missingAssetPaths, []);
+    const moved = file('moved-' + index);
+    fs.renameSync(bundle.folder, moved);
+    const original = link(markdown);
+    for (const document of ['Original.md', 'Saved.md']) {
+      const exported = link(fs.readFileSync(path.join(moved, document), 'utf8'));
+      assert.equal(exported.title, original.title);
+      assert.match(exported.url, /^assets\//);
+      if (document === 'Original.md') assert.equal(decodeURIComponent(exported.url), 'assets/source/' + decodeURIComponent(original.url));
+      const relative = decodeURIComponent(exported.url.split(/[?#]/)[0]);
+      assert.deepEqual(fs.readFileSync(path.join(moved, relative)), bytes);
+    }
+  }
+});
+
+test('Escaped Markdown titles do not turn external or out-of-tree references into local attachments', async t => {
+  const file = fixture(t);
+  const markdown = ['https://example.org/current.csv', '%2Fcurrent.csv', '%5Ccurrent.csv',
+    '%2e%2e%2fcurrent.csv', '%2e%2e%5ccurrent.csv', '&#47;current.csv', '&period;&period;/current.csv']
+    .map(url => '[Data](<' + url + '> "Trial \\"A\\"")').join('\n\n');
+  const source = await unpackMineruArchive(file('external.zip', archive([
+    { name: 'markdown.md', content: markdown }, { name: 'current.csv', content: 'not part of the paper' }
+  ])), file('parse'), () => {});
+  assert.equal(fs.existsSync(file('parse/current.csv')), false);
+  const bundle = writeBundle(file('.'), { sourceMode: 'mineru' }, [{ name: 'Original', content: markdown }], null, path.dirname(source));
+  assert.equal(bundle.assets, 0);
+  assert.equal(fs.readFileSync(path.join(bundle.folder, 'Original.md'), 'utf8'), markdown);
+});
+
 test('MinerU ZIP skips oversized optional files and removes an attachment interrupted during extraction', async t => {
   const file = fixture(t);
   const markdown = '[Too large](large.bin) and [Data](data/result.csv)';

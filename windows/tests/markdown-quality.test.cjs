@@ -2,6 +2,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const markdown = import('../src/academicMarkdown.mjs');
 const paper = import('../src/paper.mjs');
+test('image strips keep their captions and leading graphics cannot hide a result ending in parentheses', async () => {
+  const { parsedMarkdownBlocks, readableMineruBlocks, savedResourceLayoutIssue, protectStructuredMarkdown } = await markdown;
+  const { restoreMarkdown } = await import('../src/prompts.mjs');
+  const panels = '![First](one(2).png) ![Second](two.png)';
+  const [strip] = parsedMarkdownBlocks(panels);
+  assert.equal(strip.resource, true);
+  assert.equal(savedResourceLayoutIssue(strip), '');
+  for (const suffix of ['The energy increased (p = 0.05)', 'See [method](#methods)', 'Then ![Second](two.png)']) {
+    const source = '![First](one.png) ' + suffix;
+    const [block] = readableMineruBlocks(source);
+    assert.equal(block.resource, false);
+    assert.equal(block.markdownKind, 'paragraph');
+    const { text, tokens } = protectStructuredMarkdown(source);
+    assert.equal(restoreMarkdown(text, tokens), source);
+    const old = Object.freeze({ ...block, resource: true, markdownKind: 'image' });
+    assert.match(savedResourceLayoutIssue(old), /saved figure includes paragraph text/);
+    assert.equal(savedResourceLayoutIssue(block), '');
+  }
+});
+
 test('structured section names preserve identifiers on import and in searches of older workspaces', async () => {
   const { parsedMarkdownBlocks } = await markdown;
   const { documentOutline, sectionRanges } = await import('../src/documentOutline.mjs');

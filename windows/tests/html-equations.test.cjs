@@ -24,6 +24,9 @@ test('standalone Markdown images expose one caption while inline graphics and ex
   const text = source => renderedMarkdownText(source).trim();
   assert.equal(text('![Reference response](panel.png)'), 'Reference response');
   assert.equal(text('![Calibration][fig]\n\n[fig]: panel.png'), 'Calibration');
+  assert.equal(text('![Panel A](a.png) ![图 B](b.png)'), 'Panel A\n图 B');
+  assert.equal(text('![Panel A](a.png)  \n![图 B][b]\n\n[b]: b.png'), 'Panel A\n图 B');
+  assert.equal(text('![](mark.png)![Panel B](b.png)'), 'Panel B');
   assert.equal(text('![](decorative.png)'), '');
   assert.equal(text('Observed ![marker](marker.png) below.'), 'Observed  below.');
   assert.equal(text('<figure><img src="panel.png" alt="Diagram"><figcaption>Measured gain</figcaption></figure>'), 'Measured gain');

@@ -8,16 +8,35 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import rehypeKatex from 'rehype-katex';
 import { remarkTeXDelimiters } from './texDelimiters.mjs';
 import { rehypeHTMLEquations } from './htmlEquations.mjs';
+import { rehypeHeadingFragments } from './markdownLinks.mjs';
+
+// A strip of panels can contain whitespace, but even one word of surrounding
+// prose makes it a paragraph that must remain available for translation.
+export function panelImages(node) {
+  if (node?.type !== 'paragraph') return null;
+  const images = [];
+  for (const child of node.children) {
+    if (child.type === 'image' || child.type === 'imageReference') images.push(child);
+    else if (child.type !== 'break' && !(child.type === 'text' && !child.value.trim())) return null;
+  }
+  return images.length ? images : null;
+}
 
 function remarkFigureCaptions() {
   function visit(node) {
-    const image = node.type === 'paragraph' && node.children.length === 1 && node.children[0];
-    if (image && (image.type === 'image' || image.type === 'imageReference') && image.alt) {
-      node.data = { ...node.data, hName: 'figure' };
-      node.children.push({ type: 'paragraph', data: { hName: 'figcaption' }, children: [{ type: 'text', value: image.alt }] });
-      return;
-    }
-    node.children?.forEach(visit);
+    if (!node.children) return;
+    node.children = node.children.flatMap(child => {
+      const images = panelImages(child);
+      if (!images?.some(image => image.alt)) {
+        visit(child);
+        return child;
+      }
+      return images.map(image => {
+        const children = [image];
+        if (image.alt) children.push({ type: 'paragraph', data: { hName: 'figcaption' }, children: [{ type: 'text', value: image.alt }] });
+        return { type: 'paragraph', data: { hName: 'figure' }, children };
+      });
+    });
   }
   return visit;
 }
@@ -29,7 +48,7 @@ const markdownSchema = {
   attributes: { ...defaultSchema.attributes, code: [['className', /^language-./, 'math-inline', 'math-display']] },
   protocols: { ...defaultSchema.protocols, src: [...(defaultSchema.protocols?.src || []), 'data'] }
 };
-export const rehypePlugins = [rehypeRaw, [rehypeSanitize, markdownSchema], rehypeHTMLEquations, rehypeKatex];
+export const rehypePlugins = [rehypeRaw, [rehypeSanitize, markdownSchema], rehypeHeadingFragments, rehypeHTMLEquations, rehypeKatex];
 
 const processor = unified().use(remarkParse).use(markdownPlugins)
   .use(remarkRehype, { allowDangerousHtml: true }).use(rehypePlugins);

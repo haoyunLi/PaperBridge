@@ -43,7 +43,11 @@ function rewriteAssetUrls(markdown, replace, { includeLinks = false, legacyCodeI
   // Most MinerU files have single-line assets and can contain megabytes of inline image data.
   // Use CommonMark offsets for nested labels, escaped or balanced destinations, definitions and wrapped links.
   const complexInline = /\[[^[\]\r\n]*\[|\]\([ \t]*(?!data:)[^\s()<>\\]*(?:\(|\\|&(?:#\w+|[a-z]\w+);)/i;
-  if (source.includes(']:') || complexInline.test(source) || (!legacyCodeImages && mayContainIndentedOrNestedCode(source)) || /\[[^[\]\r\n]*\r?\n(?![ \t]*\r?\n)|\]\([^[\]\r\n)]*\r?\n/.test(source)) {
+  // A quoted title can escape its closing delimiter. Inside <...>, character
+  // references and backslash escapes must be decoded before resolving the file.
+  const complexTitleOrAngle = /\]\([ \t]*(?:<[^<>\r\n]*[\\&]|(?:<[^<>\r\n]+>|[^\s()<>]+)[ \t]+["'(][^\\\r\n]*\\)/;
+  if (source.includes(']:') || complexInline.test(source) || complexTitleOrAngle.test(source) ||
+      (!legacyCodeImages && mayContainIndentedOrNestedCode(source)) || /\[[^[\]\r\n]*\r?\n(?![ \t]*\r?\n)|\]\([^[\]\r\n)]*\r?\n/.test(source)) {
     const { rewriteStructuredAssets } = require('./markdown-asset-syntax.cjs');
     return rewriteStructuredAssets(source, replace, includeLinks, html => html.replace(htmlAssets,
       (markup, ...args) => args.at(-1).tag ? rewriteTag(markup) : markup));
