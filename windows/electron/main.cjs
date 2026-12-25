@@ -633,6 +633,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     { label: 'File', submenu: [
       action('Open PDF…', 'openPdf', 'CmdOrCtrl+O'),
+      action('Paste Text…', 'pasteText', 'CmdOrCtrl+Shift+V'),
       action('Export Markdown or Bundle…', 'export', 'CmdOrCtrl+Shift+E'),
       { type: 'separator' }, { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+W' }, { role: 'quit' }
     ] },
@@ -652,6 +653,7 @@ function buildMenu() {
       action('Generate Full Translation', 'generateFullTranslation')
     ] },
     { label: 'Selection', submenu: [
+      action('Edit Selection Note', 'editSelectionNote', 'CmdOrCtrl+Shift+N'),
       action('Undo Highlight or Note Change', 'undoAnnotation'),
       action('Undo Last Workspace Change', 'undo'),
       { type: 'separator' },

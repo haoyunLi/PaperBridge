@@ -5,6 +5,39 @@ import './reader-block-actions.css';
 
 export default function ReaderBlockActions({ block, busy, structured, canMergePrevious, canMergeNext, canTranslate, displayMode,
   onBookmark, onExplain, onTranslate, onEdit, onMergePrevious, onMergeNext, onReflow }) {
+  const heading = Boolean(block.heading);
+  const menuLabel = heading ? 'Heading actions' : 'Paragraph actions';
+  const structureDisabled = Boolean(busy || structured || block.resource);
+  return <div className={`reader-block-actions ${heading ? 'heading-actions' : ''}`} onClick={event => event.stopPropagation()}>
+    {heading && canTranslate && block.status !== 'ok' && displayMode !== 'source' &&
+      <button type="button" className="reader-heading-translate" title={block.status === 'failed' ? 'Retry heading' : 'Translate heading'}
+        disabled={Boolean(busy)} onClick={() => onTranslate()}>{block.status === 'failed' ? 'Retry Heading' : 'Translate Heading'}</button>}
+    {!heading && canTranslate && block.status === 'failed' &&
+      <button type="button" className="mini-action reader-paragraph-retry" title="Retry this paragraph" aria-label="Retry this paragraph"
+        disabled={Boolean(busy)} onClick={() => onTranslate()}><RotateCw size={15} aria-hidden="true" /></button>}
+    <button type="button" className={`mini-action ${block.bookmark ? 'bookmarked' : ''}`} title={heading ? 'Bookmark heading' : 'Bookmark'}
+      aria-label={heading ? 'Bookmark heading' : 'Bookmark'} aria-pressed={Boolean(block.bookmark)} onClick={onBookmark}>
+      <Bookmark size={15} fill={block.bookmark ? 'currentColor' : 'none'} aria-hidden="true" />
+    </button>
+    {!heading && <button type="button" className="mini-action" title="Explain full paragraph" aria-label="Explain full paragraph"
+      disabled={Boolean(block.resource)} onClick={onExplain}><Lightbulb size={15} aria-hidden="true" /></button>}
+    <ReaderActionsMenu busy={busy} menuLabel={menuLabel} triggerClass="mini-action reader-actions-trigger"
+      triggerContent={<CircleEllipsis size={17} aria-hidden="true" />}>{choose => <>
+      {heading
+        ? <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(block.resource)} onClick={() => choose(onExplain)}>Explain Heading</button>
+        : canTranslate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onTranslate)}>Translate This Paragraph</button>}
+      {!heading && canTranslate && block.status === 'ok' && <button type="button" role="menuitem" tabIndex={-1}
+        onClick={() => choose(() => onTranslate(true))}>Generate New Translation</button>}
+      <button type="button" role="menuitem" tabIndex={-1} disabled={structureDisabled} onClick={() => choose(onEdit)}>{heading ? 'Edit or Split' : 'Edit or Split...'}</button>
+      {!heading && <div role="separator" />}
+      <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(structureDisabled || !canMergePrevious)} onClick={() => choose(onMergePrevious)}>Merge with Previous</button>
+      <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(structureDisabled || !canMergeNext)} onClick={() => choose(onMergeNext)}>Merge with Next</button>
+      {!heading && <button type="button" role="menuitem" tabIndex={-1} disabled={structureDisabled || isPdfListing(block)} onClick={() => choose(onReflow)}>Reflow at Full Sentences</button>}
+    </>}</ReaderActionsMenu>
+  </div>;
+}
+
+export function ReaderActionsMenu({ busy, menuLabel, triggerClass, triggerContent, children }) {
   const menuId = useId();
   const triggerId = `${menuId}-trigger`;
   const trigger = useRef(null);
@@ -13,9 +46,6 @@ export default function ReaderBlockActions({ block, busy, structured, canMergePr
   const focusLastItem = useRef(false);
   const typeahead = useRef({ value: '', at: 0 });
   const [open, setOpen] = useState(false);
-  const heading = Boolean(block.heading);
-  const menuLabel = heading ? 'Heading actions' : 'Paragraph actions';
-  const structureDisabled = Boolean(busy || structured || block.resource);
   const menuItems = () => [...(menu.current?.querySelectorAll('button[role="menuitem"]:not(:disabled)') || [])];
 
   function positionMenu() {
@@ -101,27 +131,15 @@ export default function ReaderBlockActions({ block, busy, structured, canMergePr
     };
   }, [open]);
 
-  return <div className={`reader-block-actions ${heading ? 'heading-actions' : ''}`} onClick={event => event.stopPropagation()}>
-    {heading && canTranslate && block.status !== 'ok' && displayMode !== 'source' &&
-      <button type="button" className="reader-heading-translate" title={block.status === 'failed' ? 'Retry heading' : 'Translate heading'}
-        disabled={Boolean(busy)} onClick={() => onTranslate()}>{block.status === 'failed' ? 'Retry Heading' : 'Translate Heading'}</button>}
-    {!heading && canTranslate && block.status === 'failed' &&
-      <button type="button" className="mini-action reader-paragraph-retry" title="Retry this paragraph" aria-label="Retry this paragraph"
-        disabled={Boolean(busy)} onClick={() => onTranslate()}><RotateCw size={15} aria-hidden="true" /></button>}
-    <button type="button" className={`mini-action ${block.bookmark ? 'bookmarked' : ''}`} title={heading ? 'Bookmark heading' : 'Bookmark'}
-      aria-label={heading ? 'Bookmark heading' : 'Bookmark'} aria-pressed={Boolean(block.bookmark)} onClick={onBookmark}>
-      <Bookmark size={15} fill={block.bookmark ? 'currentColor' : 'none'} aria-hidden="true" />
-    </button>
-    {!heading && <button type="button" className="mini-action" title="Explain full paragraph" aria-label="Explain full paragraph"
-      disabled={Boolean(block.resource)} onClick={onExplain}><Lightbulb size={15} aria-hidden="true" /></button>}
-    <button ref={trigger} id={triggerId} type="button" className="mini-action reader-actions-trigger" title={menuLabel} aria-label={menuLabel}
+  return <>
+    <button ref={trigger} id={triggerId} type="button" className={triggerClass} title={menuLabel} aria-label={menuLabel}
       aria-haspopup="menu" aria-controls={menuId} aria-expanded={open} disabled={Boolean(busy)} popoverTarget={menuId}
       onClick={() => { focusLastItem.current = false; }}
       onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); event.stopPropagation(); openMenu(event.key === 'ArrowUp');
         }
-      }}><CircleEllipsis size={17} aria-hidden="true" /></button>
+      }}>{triggerContent}</button>
     <div ref={menu} id={menuId} className="reader-actions-menu" popover="auto" role="menu" aria-labelledby={triggerId} tabIndex={-1}
       onKeyDown={handleMenuKey} onBeforeToggle={event => {
         // Native toggle events are queued. Hide synchronously before opening so
@@ -148,16 +166,7 @@ export default function ReaderBlockActions({ block, busy, structured, canMergePr
           if (event.currentTarget.contains(document.activeElement) && !trigger.current?.disabled) trigger.current?.focus({ preventScroll: true });
         }
       }}>
-      {heading
-        ? <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(block.resource)} onClick={() => choose(onExplain)}>Explain Heading</button>
-        : canTranslate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onTranslate)}>Translate This Paragraph</button>}
-      {!heading && canTranslate && block.status === 'ok' && <button type="button" role="menuitem" tabIndex={-1}
-        onClick={() => choose(() => onTranslate(true))}>Generate New Translation</button>}
-      <button type="button" role="menuitem" tabIndex={-1} disabled={structureDisabled} onClick={() => choose(onEdit)}>{heading ? 'Edit or Split' : 'Edit or Split...'}</button>
-      {!heading && <div role="separator" />}
-      <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(structureDisabled || !canMergePrevious)} onClick={() => choose(onMergePrevious)}>Merge with Previous</button>
-      <button type="button" role="menuitem" tabIndex={-1} disabled={Boolean(structureDisabled || !canMergeNext)} onClick={() => choose(onMergeNext)}>Merge with Next</button>
-      {!heading && <button type="button" role="menuitem" tabIndex={-1} disabled={structureDisabled || isPdfListing(block)} onClick={() => choose(onReflow)}>Reflow at Full Sentences</button>}
+      {children(choose)}
     </div>
-  </div>;
+  </>;
 }

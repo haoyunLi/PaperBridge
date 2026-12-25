@@ -26,9 +26,26 @@ async function run() {
   try {
     const page = await app.firstWindow();
     await openWorkspaceView(page, 'Reader');
+    // The public Mac menu is sampled on first launch with the inspector closed.
+    // This paper deliberately restores an open inspector to exercise both states.
+    const inspector = page.locator('#research-inspector');
+    const menuTitle = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('command:inspector')?.label);
+    const expectInspectorTitle = async label => {
+      const stop = Date.now() + 5000;
+      while (Date.now() < stop && await menuTitle() !== label) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(await menuTitle(), label);
+    };
+    await inspector.waitFor({ state: 'visible' });
+    await expectInspectorTitle('Hide Research Inspector');
+    await page.getByRole('button', { name: 'Hide Research Inspector', exact: true }).click();
+    await inspector.waitFor({ state: 'hidden' });
+    await expectInspectorTitle('Show Research Inspector');
     const entries = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap(menu =>
       (menu.submenu?.items || []).map(item => ({ menu: menu.role || menu.label, role: item.role,
         title: item.label, command: item.id, accelerator: item.accelerator || '' }))));
+    await page.getByRole('button', { name: 'Show Research Inspector', exact: true }).click();
+    await inspector.waitFor({ state: 'visible' });
+    await expectInspectorTitle('Hide Research Inspector');
     async function expectClipboard(expected) {
       const deadline = Date.now() + 5000;
       let actual;
@@ -49,7 +66,7 @@ async function run() {
       for (const role of required) assert.ok(labels.includes(role), 'Missing Mac Edit menu reference for ' + role);
       const titleKey = title => title.replace(/(?:\.{3}|…)$/, '');
       const nativeCommands = [...menus.Paper, ...menus.Selection,
-        ...menus.File.filter(item => titleKey(item.title) === 'Open PDF'),
+        ...menus.File.filter(item => ['Open PDF', 'Paste Text'].includes(titleKey(item.title))),
         ...menus.PaperBridge.filter(item => ['Settings', 'PaperBridge Getting Started', 'Check for Updates', 'About PaperBridge'].includes(titleKey(item.title)))];
       for (const item of nativeCommands) {
         const counterpart = entries.find(entry => titleKey(entry.title) === titleKey(item.title));

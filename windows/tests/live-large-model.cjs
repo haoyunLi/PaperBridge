@@ -110,7 +110,7 @@ async function run() {
       heartbeat.unref();
       await card.getByRole('button', { name: 'Download & use', exact: true }).click();
       await Promise.race([
-        card.getByRole('button', { name: 'Selected', exact: true }).waitFor({ timeout: 90 * 60000 }),
+        card.getByText('Selected', { exact: true }).waitFor({ timeout: 90 * 60000 }),
         page.locator('.settings-download-status[role="alert"]').waitFor({ timeout: 90 * 60000 }).then(async () => {
           throw Error(await page.locator('.settings-download-status[role="alert"]').innerText());
         })

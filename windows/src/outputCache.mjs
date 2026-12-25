@@ -94,7 +94,7 @@ function switchDocumentOutputs(current, destination, previous, next) {
         connectedLanguage: normalizeOutputLanguage(current.connectedLanguage),
         connectedLanguageConflict: current.connectedLanguageConflict === true,
         contentsChecked: current.connectedContentsChecked, referenceCoverageVersion: current.connectedReferenceCoverageVersion,
-        shared: current.connectedShared, batchVersion: current.connectedBatchVersion, notes, highlights
+        shared: current.connectedShared, batchVersion: current.connectedBatchVersion, replacement: current.connectedReplacement, notes, highlights
       } };
     }
     const saved = variantFor(variants.connected, to, connectedKey(next));
@@ -102,7 +102,7 @@ function switchDocumentOutputs(current, destination, previous, next) {
     // An older draft for this source can still be read and exported for review.
     const match = exact || sourceChanged ? saved : null;
     Object.assign(result, {
-      connectedTranslation: match?.text || '', connectedBlocks: match?.blocks || [],
+      connectedTranslation: match?.text || '', connectedBlocks: match?.blocks || [], connectedReplacement: match?.replacement,
       connectedLanguage: normalizeOutputLanguage(match?.connectedLanguage),
       connectedLanguageConflict: match?.connectedLanguageConflict === true,
       connectedStale: Boolean(match && (match.stale || !exact)), connectedShared: match?.shared || false,
@@ -134,7 +134,7 @@ function switchDocumentOutputs(current, destination, previous, next) {
 function switchPaperOutputs(current, destination, previous, next, destinationSettings = previous) {
   const paragraphs = switchParagraphOutputs(destination, destinationSettings, next);
   const restored = restoreStructuredTranslations(reviewSavedReferenceCoverage(switchDocumentOutputs(current, paragraphs, previous, next)));
-  if (restored.connectedShared && !restored.connectedStale && usesSharedMarkdown(restored)
+  if (restored.connectedShared && !restored.connectedReplacement && !restored.connectedStale && usesSharedMarkdown(restored)
       && translationKey(destinationSettings) !== translationKey(next)) return withSharedMarkdownTranslation(restored);
   return restored;
 }

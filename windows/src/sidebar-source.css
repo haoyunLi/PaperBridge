@@ -18,3 +18,5 @@
 @media (forced-colors: active) {
   .sidebar-paste .paste-area:focus, .sidebar-paste > summary:focus-visible, .sidebar-paste-actions button:focus-visible { outline-color: Highlight; }
 }
+
+.sidebar-paste-actions > span { width: 100%; color: #f8d4b3; font-size: 12px; }

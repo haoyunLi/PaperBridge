@@ -1,0 +1,26 @@
+.reader-resource-label, .reader-resource-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+  font: 13px/1.4 "Segoe UI", sans-serif;
+}
+.reader-resource-label { margin: 0 0 8px; color: #0a59d6; font-weight: 600; }
+.reader-resource-links { flex-wrap: wrap; gap: 4px 12px; margin-top: 11px; }
+.reader-resource-links > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #0a59d6;
+  font: inherit;
+}
+.reader-resource-links > button:hover, .reader-resource-links > button[aria-expanded="true"] { background: #dce9ff; }
+.reader-resource-links > button:focus-visible { outline: 2px solid #0a59d6; outline-offset: 2px; }
+@media (forced-colors: active) {
+  .reader-resource-links > button { color: LinkText; text-decoration: underline; }
+}

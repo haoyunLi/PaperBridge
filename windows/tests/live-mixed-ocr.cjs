@@ -118,6 +118,7 @@ async function run() {
     await page.getByRole('button', { name: 'Saved Terminology', exact: true }).click();
     const terminology = page.getByRole('dialog', { name: 'Saved Terminology' });
     await terminology.getByRole('button', { name: 'Remove 磁场', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Remove saved term?' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await terminology.locator('.term-row').waitFor({ state: 'detached' });
     await page.keyboard.press('Escape');
     await inspector.getByRole('button', { name: 'Translate', exact: true }).click();

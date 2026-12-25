@@ -79,7 +79,7 @@ async function run() {
     const paragraphs = Array.from({ length: 20 }, (_, index) => `Section ${index + 1}. ` + 'A calibrated reading is recorded for this sample. '.repeat(8));
     await page.locator('.paste-area').fill(['Abstract', 'The original saved paper must survive a cancelled import.', ...paragraphs].join('\n\n'));
     await loadPastedText(page, { view: 'Paper' });
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).waitFor();
     await openWorkspaceView(page, 'Reader');
     await page.locator('#block-1').getByTitle('Bookmark heading').click();
     await waitFor(() => fs.readdirSync(path.join(workspace, 'papers')).some(name => name.endsWith('.json')), 'original paper save');
@@ -177,7 +177,7 @@ async function run() {
       return host?.getAttribute('aria-busy') === 'false' && block &&
         Math.abs(block.getBoundingClientRect().top - host.getBoundingClientRect().top - expected.offset) < 2;
     }, before.position.readerViewport);
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Show Document Sidebar', exact: true }).click();
     await sidebar.waitFor({ state: 'visible' });
     assert.equal(await closeSidebar.isVisible(), true, 'The sidebar can be reopened after cancellation');
@@ -202,7 +202,7 @@ async function run() {
       markdown: '![Visual asset only](image.png)', pageHints: [], resourceId: '2222222222222222'
     }));
     await page.getByText(/Could not import strict-empty\.pdf: MinerU returned no readable blocks/).waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'Pasted Text', exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).isVisible(), true);
     const after = JSON.parse(fs.readFileSync(paperFile, 'utf8'));
     assert.equal(after.blocks[0].bookmark, true);
     assert.equal(after.blocks[1].text, before.blocks[1].text);
@@ -214,7 +214,7 @@ async function run() {
     await app.evaluate(() => { globalThis.__mineruScenario = 'missing'; });
     await drop('strict-missing.pdf', 'MinerU must be available in strict mode.');
     await page.getByText(/Could not import strict-missing\.pdf: Fixture MinerU executable is missing/).waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'Pasted Text', exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).isVisible(), true);
 
     await chooseMode('mineruPreferred');
     await app.evaluate(() => { globalThis.__mineruScenario = 'parser-error'; });
@@ -356,8 +356,8 @@ async function run() {
     assert.equal(await app.evaluate(() => globalThis.__mineruStatusCalls), probes, 'PDF-only imports should not probe MinerU');
     await page.locator('.library-row').filter({ hasText: /^fallback\.pdf/ }).click();
     await page.getByText(/MinerU failed:.*Fixture MinerU process failed/).waitFor();
-    await page.locator('.library-row').filter({ hasText: 'Pasted Text' }).click();
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.locator('.library-row').filter({ hasText: 'Abstract' }).click();
+    await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).waitFor();
     await chooseMode('pdfOnly');
     const selectedText = 'An independent extraction can begin while reading a pasted paper.';
     const selectedFile = path.join(workspace, 'selected-original.pdf');
@@ -384,7 +384,7 @@ async function run() {
     assert.equal(archives().length, previousArchives.length + 1);
     await page.getByRole('button', { name: 'Cancel Import', exact: true }).click();
     await page.evaluate(() => window.finishIndependentPage());
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).waitFor();
     await waitFor(() => archives().length === previousArchives.length, 'release the cancelled independent PDF copy');
     assert.deepEqual(archives(), previousArchives);
     assert.deepEqual(fs.readFileSync(selectedFile), samplePdf(selectedText));

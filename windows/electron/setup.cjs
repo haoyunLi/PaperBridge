@@ -186,6 +186,7 @@ class SetupManager {
       let tail = '';
       let lastUpdate = 0;
       const collect = data => {
+        if (signal.aborted || this.controller?.signal !== signal) return;
         tail = (tail + data.toString()).slice(-6000);
         if (Date.now() - lastUpdate > 700) {
           const line = tail.trim().split(/\r?\n/).at(-1);
@@ -440,9 +441,14 @@ class SetupManager {
       if ((components.ollama || components.models) && status.plan.ollama) await this.startOrInstallOllama(config.baseURL);
       for (const model of components.models ? status.plan.models : []) {
         cancelled(this.controller.signal);
-        this.send('model', `Downloading ${model} into Ollama…`);
-        await this.pullModel(config.baseURL, model, this.controller.signal, update => this.send('model', `${model}: ${update.status}`, { received: update.completed || 0, total: update.total || null }));
+        const signal = this.controller.signal;
+        this.send('model', `Downloading ${model} into Ollama…`, { model });
+        await this.pullModel(config.baseURL, model, signal, update => {
+          if (signal.aborted || this.controller?.signal !== signal || this.lastProgress?.model !== model) return;
+          this.send('model', `${model}: ${update.status}`, { model, received: update.completed || 0, total: update.total || null });
+        });
       }
+      cancelled(this.controller.signal);
       let result = { warning: '' };
       if (components.mineru && status.plan.mineru) {
         const useOnnx = process.arch === 'x64' && Boolean(status.mineru.kitExecutable || !status.plan.gpu.index);

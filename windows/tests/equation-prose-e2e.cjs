@@ -58,7 +58,7 @@ async function run() {
     const report = { workspace, paragraphs: 3, typeset: 2 };
     if (process.argv.includes('--live')) {
       await openWorkspaceView(page, 'Full Translation');
-      await page.getByRole('button', { name: 'Translate full paper', exact: true }).click();
+      await page.getByRole('button', { name: 'Build from Reader', exact: true }).click();
       await page.getByText(/^Structure-preserving full translation saved\./).waitFor({ timeout: 180000 });
       const translated = await page.evaluate(id => window.paperBridge.loadPaper(id), id);
       const prompts = observation.calls.map(call => call.prompt);

@@ -61,3 +61,17 @@ test('applying a new snapshot updates existing native menu items without modifyi
   assert.equal(items.get('quit').enabled, true);
   assert.doesNotThrow(() => applyMenuState(null, {}));
 });
+
+test('Mac 1.11 paste, inspector toggle and selection note track the active paper and pending import', () => {
+  const item = {};
+  const menu = { getMenuItemById: id => id === 'command:inspector' ? item : null };
+  const empty = applyMenuState(menu, { ready: true });
+  assert.equal(empty.pasteText, true);
+  assert.equal(empty.editSelectionNote, false);
+  assert.deepEqual(item, { enabled: false, label: 'Show Research Inspector' });
+  const shown = applyMenuState(menu, { ...readyPaper, inspectorVisible: true });
+  assert.equal(shown.editSelectionNote, true);
+  assert.deepEqual(item, { enabled: true, label: 'Hide Research Inspector' });
+  const pending = applyMenuState(menu, { ...readyPaper, busy: true, importPending: true });
+  assert.deepEqual([pending.pasteText, pending.editSelectionNote, pending.highlightSelection, pending.inspector], [false, false, false, false]);
+});

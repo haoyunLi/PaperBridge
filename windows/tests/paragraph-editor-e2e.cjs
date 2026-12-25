@@ -388,7 +388,7 @@ async function run() {
     await openPasteText(page);
     await page.locator('.paste-area').fill('A fresh document opens after the old editor was reset.');
     await loadPastedText(page, { view: 'Paper' });
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'A fresh document opens after the old editor was reset.', exact: true }).waitFor();
     const result = { passed: true, workspace, requests: requests.length, checked: [
       'dialog focus, grapheme count, IME and blank-save guard', 'Enter newline and Ctrl+Enter save',
       'Cancel, Escape and outside clicks retain saved text', 'native commands and background library cannot replace draft',

@@ -24,23 +24,34 @@ export const omitInlineImageData = text => String(text || '').replace(/data:imag
 export function selectionContext(context, selection, maximumLength, { offset, text = selection, markRepeated = false } = {}) {
   const source = String(context || '');
   const selected = omitInlineImageData(selection);
+  if (!selected) return '';
   const limit = Math.max(Number(maximumLength) || 0, selected.length);
   if (text && Number.isInteger(offset) && offset >= 0 && source.startsWith(text, offset)) {
     // Sanitize either side separately so removing image data cannot shift the selected occurrence.
     const before = omitInlineImageData(source.slice(0, offset));
     const after = omitInlineImageData(source.slice(offset + text.length));
-    const start = before.length + selected.length + after.length <= limit ? 0
-      : Math.max(0, before.length - Math.floor((limit - selected.length) / 2));
+    const reference = before + selected + after;
+    const [start, end] = selectionBounds(reference, before.length, selected.length, limit);
     const left = before.slice(start);
-    const right = after.slice(0, limit - left.length - selected.length);
+    const right = after.slice(0, end - before.length - selected.length);
     const repeated = markRepeated && (left.includes(selected) || right.includes(selected));
     return left + (repeated ? '<selected>' + selected + '</selected>' : selected) + right;
   }
   const sanitized = omitInlineImageData(source);
   if (sanitized.length <= limit) return sanitized;
   const location = sanitized.indexOf(selected);
-  const start = Math.max(0, location - Math.floor((limit - selected.length) / 2));
-  return sanitized.slice(start, start + limit);
+  // Without a verified location a repeated term might describe a different subject.
+  if (!selected || location < 0 || location !== sanitized.lastIndexOf(selected)) return selected;
+  const [start, end] = selectionBounds(sanitized, location, selected.length, limit);
+  return sanitized.slice(start, end);
+}
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+function selectionBounds(text, offset, length, limit) {
+  if (text.length <= limit) return [0, text.length];
+  const start = Math.min(text.length - limit, Math.max(0, offset - Math.floor((limit - length) / 2)));
+  const segments = graphemes.segment(text);
+  const end = segments.containing(start + limit - 1);
+  return [segments.containing(start).index, end.index + end.segment.length];
 }
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -118,9 +129,14 @@ export function includesUnselectedPercentage(output, context, terms = []) {
     && entry.target.trim() === output.trim());
 }
 
-export const isLikelyOverexpandedSelection = (output, selection, shortTerm = false) => {
-  const selectionLength = String(selection || '').trim().length;
+const selectionDelimiters = ['<<<PAPERBRIDGE_CONTEXT_DO_NOT_TRANSLATE>>>', '<<<END_PAPERBRIDGE_CONTEXT>>>',
+  '<<<PAPERBRIDGE_SELECTION_TRANSLATE_ONLY>>>', '<<<END_PAPERBRIDGE_SELECTION>>>'];
+export const isLikelyOverexpandedSelection = (output, selection, shortTerm = false, context = '') => {
+  const selected = String(selection || '').trim();
+  const selectionLength = selected.length;
   const result = String(output || '').trim();
+  if (result !== selected && result === context.trim() && result) return true;
+  if (selectionDelimiters.some(marker => result.includes(marker) && !selected.includes(marker))) return true;
   if (selectionLength > 0 && selectionLength <= 320 && result.length > Math.max(48, selectionLength * 3)) return true;
   if (!shortTerm || !/[.!?。！？][”"'’）)]*$/u.test(result)) return false;
   return [...wordSegmenter.segment(result)].filter(part => part.isWordLike).length >= 4;

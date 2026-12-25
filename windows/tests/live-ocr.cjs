@@ -152,7 +152,7 @@ async function run() {
     await page.getByText(passage, { exact: false }).first().waitFor();
     const fullStarted = performance.now();
     await page.getByRole('button', { name: 'Full Translation', exact: true }).click();
-    await page.getByRole('button', { name: 'Translate full paper', exact: true }).click();
+    await page.getByRole('button', { name: 'Build from Reader', exact: true }).click();
     await page.getByText('Structure-preserving full translation saved.', { exact: false }).waitFor({ timeout: 180000 });
     const fullSeconds = Number(((performance.now() - fullStarted) / 1000).toFixed(1));
     await page.getByRole('button', { name: 'Reader', exact: true }).click();

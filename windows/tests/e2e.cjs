@@ -109,7 +109,7 @@ async function run() {
     await page.getByRole('button', { name: 'Save label' }).click();
     await page.locator('.modal-list-row').getByText('Edited practice label', { exact: true }).waitFor();
     await page.locator('.modal-head .icon-button').click();
-    assert.equal(await page.locator('.title-wrap h1').innerText(), 'Welcome to PaperBridge (practice sample)');
+    assert.equal(await page.locator('.title-wrap h1').innerText(), 'Edited practice label');
     await page.locator('.inspector.inspector-drawer').waitFor();
     const drawerLayout = await page.evaluate(() => {
       const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
@@ -853,7 +853,7 @@ async function run() {
     assert.equal(picker.buttonLabel, 'Extract New Copy');
     assert.deepEqual(picker.properties, ['openFile']);
     assert.deepEqual(picker.filters, [{ name: 'PDF documents', extensions: ['pdf'] }]);
-    assert.equal(await page.locator('.title-wrap h1').innerText(), 'practice.pdf');
+    assert.equal(await page.locator('.title-wrap h1').innerText(), 'Annotated PDF index');
     assert.equal(await page.locator('.main-scroll').getAttribute('data-reading-paper-id'), pdfRecord.id);
     assert.equal(await page.locator('.import-progress-screen').count(), 0, 'Choosing a file must leave the current paper visible');
     assert.equal(await page.locator('.task-progress').count(), 0);
@@ -1028,7 +1028,7 @@ async function run() {
     fs.writeFileSync(paperFile, JSON.stringify(legacyPdf));
     app = await launch();
     const reopenedPage = await app.firstWindow();
-    await reopenedPage.getByRole('heading', { name: 'practice.pdf' }).waitFor();
+    await reopenedPage.getByRole('heading', { name: 'Annotated PDF index' }).waitFor();
     await reopenedPage.waitForFunction(() => document.querySelector('.pdf-continuous')?.dataset.pdfZoom === '125');
     assert.match(await reopenedPage.locator('.saved-annotations').innerText(), /This note belongs to the original PDF page\./);
     await reopenedPage.waitForFunction(() => document.querySelector('.pdf-toolbar')?.textContent.includes('page 1 of ') && document.querySelector('.textLayer[data-page="1"]'));

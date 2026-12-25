@@ -103,6 +103,8 @@ async function run() {
         if (payload.prompt.includes('Selected text:\nAlpha mechanism\n')) {
           heldA = { payload, release: () => reply(resultA) };
         } else if (payload.prompt.includes('Selected text:\nBeta control\n')) reply(resultB);
+        else if (payload.prompt.includes('Selected text:\n原位机制\n')) reply('A mechanism studied in its original location.');
+        else if (payload.prompt.includes('原位机制') && payload.system.startsWith('You are a precise academic selection translator.')) reply('in situ mechanism');
         else reply(translated);
       } catch (error) { response.statusCode = 400; response.end(JSON.stringify({ error: error.message })); }
     });
@@ -210,10 +212,30 @@ async function run() {
 
     // A term saved from the translated column uses the reverse language pair.
     await selectText(page, '#block-2 .translation-text', '原位机制');
+    const lookupPanel = page.locator('.inspector');
+    const lookupButton = name => lookupPanel.getByRole('button', { name, exact: true });
+    await lookupButton('Translate').click();
+    const translationText = lookupPanel.locator('.inspector-result.translate p');
+    const explanationText = lookupPanel.locator('.inspector-result.explain p');
+    await translationText.getByText('in situ mechanism', { exact: true }).waitFor({ timeout: 5000 });
+    await lookupButton('Explain').click();
+    await explanationText.getByText('A mechanism studied in its original location.', { exact: true }).waitFor({ timeout: 5000 });
+    const lookupLanguage = lookupPanel.locator('.lookup-language');
+    const previousCalls = requests.length;
+    await lookupLanguage.selectOption('Italian');
+    assert.equal(await explanationText.count(), 0);
+    assert.equal(await translationText.innerText(), 'in situ mechanism');
+    await lookupButton('Translate').click();
+    await lookupLanguage.selectOption('French');
+    assert.equal(await explanationText.innerText(), 'A mechanism studied in its original location.');
+    assert.equal(requests.length, previousCalls, 'changing the explanation language never resubmits the translation');
     await page.getByPlaceholder('Approved translation').fill('in situ mechanism');
     await page.getByRole('button', { name: 'Save term', exact: true }).click();
     await waitFor(() => readTerms().length === 1 && readTerms()[0].target === 'in situ mechanism', 'first reverse-direction term');
     assert.deepEqual(readTerms()[0], { source: '原位机制', target: 'in situ mechanism', sourceLanguage: 'Simplified Chinese', targetLanguage: 'English' });
+    await translationText.waitFor({ state: 'detached', timeout: 5000 });
+    assert.equal(await explanationText.innerText(), 'A mechanism studied in its original location.');
+    assert.equal(requests.length, previousCalls, 'the saved term only invalidates translation');
     await page.getByPlaceholder('Approved translation').fill('spatial mechanism');
     await page.getByRole('button', { name: 'Save term', exact: true }).click();
     await waitFor(() => readTerms().length === 1 && readTerms()[0].target === 'spatial mechanism', 'replacement of the same reverse-direction term');
@@ -409,6 +431,10 @@ async function run() {
     await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
     await selectText(page, '#block-8 .source-text', 'Queue closing paragraph', '.quick-selection-head strong');
     const quick = page.getByRole('dialog', { name: 'Quick selection' });
+    await quick.getByRole('button', { name: 'Move lookup to the top' }).click();
+    assert.ok((await quick.boundingBox()).y < 24);
+    await quick.getByRole('button', { name: 'Move lookup to the bottom' }).click();
+    assert.ok((await quick.boundingBox()).y > 24);
     const quickExplain = quick.getByRole('button', { name: 'Explain', exact: true });
     await quickExplain.click({ timeout: 5000 });
     await waitFor(() => closingLookups[2], 'lookup from the floating selection panel');
@@ -425,6 +451,13 @@ async function run() {
     await quick.getByText('Explanation of the closing paragraph.', { exact: true }).waitFor({ timeout: 5000 });
     assert.deepEqual(queueRequests.map(item => item.id), [2, 2, 5, 6]);
     assert.equal(savedQueue()[5].status, 'pending');
+    await page.keyboard.press('Control+Shift+n');
+    await waitFor(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Note for selected passage'), 'focus selection note');
+    await page.keyboard.press('Control+Shift+i');
+    await inspector.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForTimeout(185);
+    await page.keyboard.press('Control+Shift+i');
+    await inspector.waitFor({ state: 'visible', timeout: 5000 });
 
     await app.close();
     app = null;

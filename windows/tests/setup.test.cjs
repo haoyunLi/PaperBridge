@@ -252,6 +252,32 @@ test('one-click setup installs only missing parts and selects backend after CUDA
   assert.equal(result.mineruInstalled, true);
 });
 
+test('cancelled setup cannot replace newer progress or continue to install the parser', async () => {
+  const updates = [];
+  const manager = new SetupManager({
+    toolsRoot: os.tmpdir(), emit: () => {},
+    pullModel: async (_server, _model, _signal, emit) => {
+      updates.push(emit);
+      if (updates.length === 1) {
+        manager.cancel();
+        emit({ status: 'stale after cancellation' });
+      } else {
+        emit({ status: 'latest progress' });
+        updates[0]({ status: 'stale after retry' });
+        assert.match(manager.lastProgress.message, /latest progress/);
+      }
+    }
+  });
+  manager.status = async () => ({ plan: { models: ['translategemma:4b'], mineru: updates.length === 0 }, mineru: {} });
+  manager.installMineru = async () => assert.fail('A cancelled model pull must stop before parser installation');
+  const config = { baseURL: 'http://localhost:11434', models: ['translategemma:4b'] };
+  await assert.rejects(manager.install(config), { name: 'AbortError' });
+  assert.equal(manager.lastProgress.phase, 'cancelled');
+  await manager.install(config);
+  updates[1]({ status: 'stale after completion' });
+  assert.equal(manager.lastProgress.phase, 'done');
+});
+
 test('a setup that reuses the current parser does not activate PDF extraction', async () => {
   const manager = new SetupManager({ toolsRoot: os.tmpdir(), emit: () => {} });
   manager.status = async () => ({

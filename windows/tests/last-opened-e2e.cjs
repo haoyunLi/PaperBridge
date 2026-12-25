@@ -186,7 +186,7 @@ async function run() {
     const beforeLabelB = bodyFiles(paperBId);
     await editLabel('Last opened B', 'Unicode labels', 'échelle, e\u0301chelle, 𐀀, \uE000, \u200Bscan\u200B');
     assert.deepEqual(libraryIndex().entries[paperBId].tags, ['scan', 'échelle', '\uE000', '𐀀']);
-    await editLabel('Unicode labels', 'Library label B', '进度, test, 进度', 'failure');
+    await editLabel('Unicode labels', 'Library label B', '进度，test, 进度', 'failure');
     assert.deepEqual(bodyFiles(paperBId), beforeLabelB, 'Saving a library label must not write the paper or its backup');
     assert.deepEqual(libraryIndex().entries[paperBId].tags, ['test', '进度']);
     assert.equal(libraryIndex().entries[paperBId].libraryTitle, 'Library label B');
@@ -247,9 +247,9 @@ async function run() {
     assert.equal(await page.locator('.modal-list-row').count(), 1);
     await page.locator('.modal-list-row').first().getByText('Library label B').waitFor();
     await page.getByPlaceholder('Search titles and tags').fill('nothing matches this');
-    await page.getByText('No matching papers. Try another title or tag.').waitFor();
+    await page.getByText('No matching papers. Try another title, tag or translation status.').waitFor();
     await page.getByRole('button', { name: 'Close dialog' }).click();
-    await page.getByRole('heading', { name: 'Last opened B' }).waitFor();
+    await page.getByRole('heading', { name: 'Library label B' }).waitFor();
     const sidebarSearch = page.getByRole('textbox', { name: 'Search papers or tags' });
     assert.equal(await sidebarSearch.inputValue(), '', 'Closing the library retains the sidebar query');
     await sidebarSearch.fill('Recently edited A');
@@ -274,7 +274,7 @@ async function run() {
     fs.writeFileSync(`${paperFile(paperAId)}.backup`, corruptedA[1]);
     stages.push('Recency, translated progress, index-only label/tag save, exact paper bytes and clean close');
     await launch();
-    await page.getByRole('heading', { name: 'Last opened B' }).waitFor({ timeout: 20000 });
+    await page.getByRole('heading', { name: 'Library label B' }).waitFor({ timeout: 20000 });
     assert.match(await page.locator('.document-preview').innerText(), /Paper B is the last paper opened/);
     await page.locator('.library-row').first().getByText('Library label B').waitFor();
     assert.equal(libraryIndex().entries[paperBId].libraryTitle, 'Library label B', 'The newer queued title survives a full restart');
@@ -303,7 +303,7 @@ async function run() {
     assert.equal(unavailableBounds.overflow, false, 'The unavailable status must not push the edit action out of its row');
     await page.screenshot({ path: path.join(workspace, 'unavailable-library-980.png'), timeout: 5000 });
     await page.setViewportSize({ width: 1320, height: 820 });
-    assert.equal(await page.locator('.title-wrap h1').textContent(), b.name, 'Failed opens retain the currently displayed paper');
+    assert.equal(await page.locator('.title-wrap h1').textContent(), 'Library label B', 'Failed opens retain the currently displayed paper');
     assert.equal(JSON.parse(fs.readFileSync(lastPaperFile, 'utf8')).id, paperBId);
     assert.deepEqual(bodyFiles(paperAId), corruptedA);
     await editLabel('Recently edited A', 'Recovery label A', 'recover, 保留, recover', 'delayed');
@@ -319,7 +319,7 @@ async function run() {
     stages.push('Real primary+backup corruption retains library entry and current paper; unavailable labels remain editable without body writes');
 
     await launch();
-    await page.getByRole('heading', { name: b.name, exact: true }).waitFor({ timeout: 20000 });
+    await page.getByRole('heading', { name: 'Library label B', exact: true }).waitFor({ timeout: 20000 });
     snapshot = await librarySnapshot();
     const unavailable = snapshot.library.find(item => item.id === paperAId);
     assert.equal(unavailable.name, 'Recovery label A');
@@ -337,7 +337,7 @@ async function run() {
     // Reimport the exact original text through real UI, resolving the same SHA-256.
     await (await openPasteText(page)).fill(paperAText);
     assert.equal(await loadPastedText(page, { view: 'Paper' }), paperAId);
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Recovery label A', exact: true }).waitFor();
     await page.locator('.document-preview').getByText(a.blocks[1].text, { exact: false }).waitFor();
     await waitFor(async () => (await librarySnapshot()).library.find(item => item.id === paperAId)?.workspaceAvailable === true, 'original text reimport to restore the existing entry');
     const recovered = await loadedPaper(paperAId);
@@ -349,7 +349,7 @@ async function run() {
     await page.locator('.library-row').first().getByText('Recovery label A', { exact: true }).waitFor();
     await close();
     await launch();
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor({ timeout: 20000 });
+    await page.getByRole('heading', { name: 'Recovery label A', exact: true }).waitFor({ timeout: 20000 });
     const restarted = await loadedPaper(paperAId);
     assert.equal(restarted.libraryTitle, 'Recovery label A');
     assert.deepEqual(restarted.tags, ['recover', '保留']);

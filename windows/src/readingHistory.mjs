@@ -63,7 +63,10 @@ export function normalizeReadingLocation(value = {}) {
     page: Number.isInteger(value.page) && value.page > 0 ? value.page : 1,
     search,
     ...(searchOrigin !== null && { searchOrigin }),
+    ...(search && Number.isSafeInteger(value.searchTargetID) && value.searchTargetID > 0 && { searchTargetID: value.searchTargetID }),
     ...(readerViewport && { readerViewport }),
+    // Store a session snapshot only. persistedReadingPosition never writes a selection.
+    ...(value.tab === 'Reader' && value.readerSelection && { readerSelection: clone(value.readerSelection) }),
     ...(value.tab === 'Paper' && value.paperAnchor && { paperAnchor: value.paperAnchor }),
     ...(value.tab === 'Full Translation' && value.fullTranslationAnchor && { fullTranslationAnchor: value.fullTranslationAnchor }),
     scrollByTab

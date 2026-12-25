@@ -45,10 +45,10 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
   const mounted = useRef(true);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const { models, ollamaError, ollamaStatus, refreshingModels, service, pulling, cancelling, progress, message, error, name, onName,
+  const { models, ollamaError, ollamaStatus, refreshingModels, service, lookupBusy, pulling, cancelling, progress, message, error, name, onName,
     onRefresh, onDownload, onCancel, onUse, onRecommendation } = modelTools;
   const { hardware, mineruRuntime, checking, onCheck, error: hardwareError } = hardwareTools;
-  const locked = Boolean(busy || pulling);
+  const locked = Boolean(busy || lookupBusy || pulling);
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const pdfOnly = settings.pdfExtractionMode === 'pdfOnly';
@@ -119,7 +119,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
     <div className="settings-content" role="tabpanel" id={`settings-section-${section}`} aria-labelledby={`settings-tab-${section}`}>
       {section === 'setup' && <>
         <Group title="Set up local AI"><p>Detect this PC's local tools, install the components you choose, or follow the Getting Started guide.</p>
-          <div className="row"><button className="button outline" disabled={locked} onClick={onOnboarding}>Getting Started guide</button><button className="button blue" disabled={locked} onClick={onOpenSetup}><Download size={16} />Detect and install local AI</button></div>
+          <div className="row"><button className="button outline" disabled={busy} onClick={onOnboarding}>Getting Started guide</button><button className="button blue" disabled={locked} onClick={onOpenSetup}><Download size={16} />Detect and install local AI</button></div>
           {ollamaError && <p className="settings-error">{ollamaError} Start Ollama or use local AI setup before downloading.</p>}
         </Group>
         <SettingsModels settings={settings} models={models} hardware={hardware} busy={locked || ollamaStatus !== 'ready'} pullProgress={progress} onUse={onUse} onDownload={onRecommendation} />

@@ -163,7 +163,7 @@ async function run() {
     await openPasteText(page);
     await page.locator('.paste-area').fill(text);
     await loadPastedText(page, { view: 'Paper' });
-    await page.getByRole('heading', { name: 'Pasted Text', exact: true }).waitFor();
+    await page.getByRole('heading', { level: 1, name: expected[0].slice(0, 96), exact: true }).waitFor();
     await waitFor(() => fs.existsSync(paperFile(pastedId)), 'pasted source saved');
     assert.deepEqual(readPaper(pastedId).blocks.map(block => block.text), expected);
     await openWorkspaceView(page, 'Reader');

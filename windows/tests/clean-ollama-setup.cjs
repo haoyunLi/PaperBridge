@@ -104,7 +104,7 @@ async function run() {
       checkpoint('installing 4B before trying a larger translation model');
       const small = guide.locator('[data-model-id="translategemma:4b"]');
       await small.getByRole('button', { name: 'Download & use', exact: true }).click();
-      await small.getByRole('button', { name: 'Selected', exact: true }).waitFor({ timeout: 10 * 60000 });
+      await small.getByText('Selected', { exact: true }).waitFor({ timeout: 10 * 60000 });
       const installed = (await json('/api/tags')).models.find(item => item.name === 'translategemma:4b');
       assert.ok(installed?.size > 3e9);
       report.installedFallbackDigest = installed.digest;
@@ -203,7 +203,7 @@ async function run() {
         }
         const dialog = page.getByRole('dialog');
         await Promise.race([
-          fallback.getByRole('button', { name: 'Selected', exact: true }).waitFor({ timeout: 10 * 60000 }),
+          fallback.getByText('Selected', { exact: true }).waitFor({ timeout: 10 * 60000 }),
           dialog.getByRole('alert').filter({ hasText: /./ }).first().waitFor({ timeout: 10 * 60000 }).then(async () => {
             throw new Error('Smaller model download: ' + (await dialog.getByRole('alert').allTextContents()).join(' '));
           })

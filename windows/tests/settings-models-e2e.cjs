@@ -160,7 +160,8 @@ async function run() {
     await page.getByText('Starting suggestion: TranslateGemma 12B', { exact: true }).waitFor();
     await page.locator('.settings-model-memory').getByText(/Mock AMD GPU \(AMD, 16 GiB dedicated\)/).waitFor();
     assert.doesNotMatch(await page.locator('.settings-model-memory').innerText(), /Disconnected workstation GPU/);
-    assert.equal(await card('translategemma:4b').getByRole('button', { name: 'Selected', exact: true }).isDisabled(), true);
+    assert.equal(await card('translategemma:4b').getByRole('button').count(), 0);
+    await card('translategemma:4b').getByText('Selected', { exact: true }).waitFor();
     const links = await page.locator('.settings-models .model-card a').evaluateAll(items => items.map(item => item.href));
     assert.equal(links.length, 9);
     assert.equal(links.every(link => new URL(link).origin === 'https://ollama.com' && new URL(link).pathname.startsWith('/library/')), true);
@@ -207,7 +208,7 @@ async function run() {
     await clickTab('Local AI');
     await card('translategemma:12b').getByRole('button', { name: 'Use model', exact: true }).click();
     await waitFor(() => saved().translationModel === 'translategemma:12b' && assistants(saved()).join('|') === [specialist, 'translategemma:12b', 'translategemma:12b'].join('|'), 'translation download applies only following/missing assistant roles');
-    await card('translategemma:12b').getByRole('button', { name: 'Selected', exact: true }).waitFor();
+    await card('translategemma:12b').getByText('Selected', { exact: true }).waitFor();
     await card('translategemma:4b').getByRole('button', { name: 'Use model', exact: true }).click();
     await waitFor(() => saved().translationModel === 'translategemma:4b' && assistants(saved()).join('|') === [specialist, 'translategemma:4b', 'translategemma:4b'].join('|'), 'installed translation selection retains the specialist');
     assert.equal(pulls.length, 2, 'Using an installed recommendation does not download again');
@@ -254,8 +255,8 @@ async function run() {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
     await app.close(); app = null;
     await launch();
-    await card('gemma3:4b').getByRole('button', { name: 'Selected', exact: true }).waitFor();
-    await card('translategemma:4b').getByRole('button', { name: 'Selected', exact: true }).waitFor();
+    await card('gemma3:4b').getByText('Selected', { exact: true }).waitFor();
+    await card('translategemma:4b').getByText('Selected', { exact: true }).waitFor();
     assert.equal(pulls.length, 3, 'Restarting Settings must not redownload selected models');
 
     // A background download belongs to its original paper and Ollama endpoint.

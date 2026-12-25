@@ -92,7 +92,7 @@ async function run() {
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     const card4b = page.locator('[data-model-id="translategemma:4b"]');
     const card12b = page.locator('[data-model-id="translategemma:12b"]');
-    await card4b.getByRole('button', { name: 'Selected', exact: true }).waitFor();
+    await card4b.getByText('Selected', { exact: true }).waitFor();
     assert.equal(await card12b.getByRole('button', { name: 'Use model', exact: true }).count(), 0);
     await card12b.getByRole('button', { name: 'Download & use', exact: true }).waitFor();
     await waitFor(() => JSON.parse(fs.readFileSync(settingsFile, 'utf8')).ollamaBaseURL === endpointB, 'restored endpoint to save');

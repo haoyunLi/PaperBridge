@@ -34,9 +34,9 @@ test('outline retains Mac punctuation, case and inline-label thresholds', async 
     'A B C D E F G H I J K L M',
     'authors@example.com'
   ])), [
-    { id: 4, title: 'Introduction' }, { id: 5, title: '١٢ Results' }, { id: 6, title: 'Methods:' }
+    { id: 1, title: 'Abstract' }, { id: 4, title: 'Introduction' }, { id: 5, title: '١٢ Results' }, { id: 6, title: 'Methods:' }
   ]);
-  assert.deepEqual(documentOutline(paper(['摘要', 'a short source passage.'])), [{ id: 1, title: 'Beginning' }]);
+  assert.deepEqual(documentOutline(paper(['摘要', 'a short source passage.'])), [{ id: 1, title: '摘要' }]);
 });
 
 test('outline examines only the first nonempty line and counts Unicode graphemes', async () => {

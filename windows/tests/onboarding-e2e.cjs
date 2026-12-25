@@ -25,7 +25,7 @@ async function run() {
   const settingsFile = path.join(workspace, 'settings.json');
   const savedSettings = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   const managedMineru = path.join(workspace, 'mock-tools', 'mineru.exe');
-  const installed = new Set(['translategemma:4b', 'gemma3:4b']);
+  const installed = new Set();
   const pulls = [];
   const setupPayloads = [];
   const errors = [];
@@ -62,9 +62,11 @@ async function run() {
   let app;
   let page;
   const onboarding = () => page.locator('.onboarding');
+  const stepNames = ['Start reading', 'Ollama', 'Translation model', 'MinerU parser', 'Explanation model', 'Setup summary'];
+  const step = index => onboarding().locator('.onboarding-rail').getByRole('button', { name: stepNames[index], exact: true });
   async function assertPage(index) {
     await page.locator(`.onboarding[data-onboarding-page="${index}"]`).waitFor({ timeout: 20000 });
-    assert.equal(await page.locator('.onboarding-rail li[aria-current="step"]').innerText(), ['Welcome', 'Ollama', 'Translation model', 'MinerU parser', 'Explanation model', 'Ready'][index]);
+    assert.equal(await onboarding().locator('.onboarding-rail button[aria-current="step"]').getAttribute('aria-label'), stepNames[index]);
   }
   async function next(index) {
     await onboarding().getByRole('button', { name: 'Continue', exact: true }).click();
@@ -113,8 +115,8 @@ async function run() {
       });
     }, { runtimeReady, mineruReady, installed: [...installed], managedMineru });
   }
-  async function launch(expectedPage) {
-    app = await launchTestReader({ cwd: root, env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: workspace, PAPERBRIDGE_TOOLS_ROOT: path.join(workspace, 'mock-tools') }, timeout: 30000 });
+  async function launch(expectedPage, storageRoot = workspace) {
+    app = await launchTestReader({ cwd: root, env: { ...process.env, NODE_ENV: 'production', PAPERBRIDGE_WORKSPACE: storageRoot, PAPERBRIDGE_TOOLS_ROOT: path.join(storageRoot, 'mock-tools') }, timeout: 30000 });
     page = await app.firstWindow();
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewportSize({ width: 1320, height: 820 });
@@ -131,7 +133,7 @@ async function run() {
   async function assertBusy(index, cancelName) {
     await onboarding().getByRole('button', { name: cancelName, exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Close dialog', exact: true }).isDisabled(), true);
-    for (const name of ['Skip setup', 'Advanced setup', 'Back', 'Continue']) {
+    for (const name of ['Skip setup', 'Advanced setup', 'Refresh status']) {
       const button = onboarding().getByRole('button', { name, exact: true });
       if (await button.count()) assert.equal(await button.isDisabled(), true, `${name} must be disabled during setup`);
     }
@@ -146,7 +148,14 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().evaluate(button => button.focus());
     assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('.modal'))), true, 'The inert background must reject focus');
     await page.keyboard.press('Enter');
+    await assertPage(index + 1);
+    await onboarding().getByRole('button', { name: 'Back', exact: true }).click();
     await assertPage(index);
+    assert.equal(await step(index).getAttribute('data-state'), 'busy');
+    await step(5).click();
+    await assertPage(5);
+    assert.equal(await step(index).getAttribute('data-state'), 'busy');
+    await step(index).click();
     assert.equal(await onboarding().getByRole('button', { name: cancelName, exact: true }).count(), 1);
     // Exercise the same command channel as the native menu, even if the menu item itself is disabled.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('paperbridge:command', 'settings'));
@@ -170,7 +179,7 @@ async function run() {
     setupPayloads.push(payload);
     if (payload.components.ollama) runtimeReady = true;
     if (payload.components.mineru) mineruReady = true;
-    if (inGuide) await waitFor(() => onboarding().getByRole('button', { name: 'Continue', exact: true }).isEnabled(), 'setup to release navigation');
+    if (inGuide) await waitFor(() => onboarding().locator('.onboarding-progress').count().then(count => !count), 'setup completion');
     else await waitFor(() => modelChecks > beforeRefresh, 'renderer applied background setup result and refreshed models');
     return payload;
   }
@@ -179,14 +188,41 @@ async function run() {
     installed.add(pull.payload.model);
     await app.evaluate((_electron, models) => { global.__onboardingMock.installed = models; }, [...installed]);
     pull.response.end(`${JSON.stringify({ status: 'success', completed: 100, total: 100 })}\n`);
-    if (inGuide) await waitFor(() => onboarding().getByRole('button', { name: 'Continue', exact: true }).isEnabled(), 'model download to release navigation');
+    if (inGuide) await waitFor(() => onboarding().locator('.onboarding-progress').count().then(count => !count), 'download completion');
   }
   const roles = settings => [settings.summaryModel, settings.explainModel, settings.quickLookupModel];
 
   try {
+    const trial = fs.mkdtempSync(path.join(artifacts, 'onboarding-no-models-'));
+    fs.copyFileSync(settingsFile, path.join(trial, 'settings.json'));
+    await launch(0, trial);
+    await onboarding().getByRole('button', { name: 'Try a Practice Paper' }).click();
+    await page.locator('.title-wrap h1').getByText('Welcome to PaperBridge (practice sample)').waitFor();
+    assert.equal(pulls.length, 0);
+    assert.equal(pendingTranslation, undefined, 'practice reading does not send text to a model');
+    assert.equal(await app.evaluate(() => global.__onboardingMock.requests.length), 0);
+    await app.close(); app = null;
+    installed.add('translategemma:4b'); installed.add('gemma3:4b');
     await launch(0);
     assert.equal(savedSettings().onboardingCompletedVersion, 0);
-    assert.deepEqual(await page.locator('.onboarding-rail li').allTextContents(), ['Welcome', 'Ollama', 'Translation model', 'MinerU parser', 'Explanation model', 'Ready']);
+    assert.deepEqual(await page.locator('.onboarding-rail li b').allTextContents(), stepNames);
+    await onboarding().getByText('Practice paper · Original', { exact: true }).waitFor();
+    await onboarding().getByText(/读者需要把论文中的论点/).waitFor();
+    await onboarding().getByRole('button', { name: 'Try a Practice Paper' }).waitFor();
+    await onboarding().getByRole('button', { name: 'Open PDF…' }).waitFor();
+    await step(2).click();
+    await assertPage(2);
+    await step(2).getByText('Ollama offline').waitFor();
+    await onboarding().getByRole('button', { name: 'Go to Ollama to enable model downloads' }).click();
+    await assertPage(1);
+    await step(1).getByText('Not installed').waitFor();
+    await step(5).click();
+    const summaryRows = onboarding().locator('.onboarding-summary button');
+    assert.equal(await summaryRows.count(), 4);
+    await summaryRows.filter({ hasText: 'Using built-in PDF reader' }).click();
+    await assertPage(3);
+    await onboarding().getByText(/Selectable PDF text only is selected/).waitFor();
+    await step(0).click();
     assert.equal(pulls.length, 0, 'First launch must not download a model');
     assert.equal(await app.evaluate(() => global.__onboardingMock.requests.length), 0, 'First launch must not install tools');
     await assertFooter(1320, 820, 'onboarding-welcome-1320x820.png');
@@ -213,6 +249,11 @@ async function run() {
     const advanced = onboarding().getByRole('button', { name: 'Advanced setup', exact: true });
     assert.equal(await advanced.isVisible(), true, 'Advanced setup at 150% zoom');
     await advanced.click({ trial: true });
+    const compactSteps = onboarding().getByRole('combobox', { name: 'Setup step' });
+    await compactSteps.selectOption('5');
+    await assertPage(5);
+    await compactSteps.selectOption('0');
+    await assertPage(0);
     await page.screenshot({ path: path.join(artifacts, 'onboarding-welcome-zoom150.png') });
     for (let index = 1; index <= 5; index++) {
       await next(index);
@@ -316,7 +357,6 @@ async function run() {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('button', { name: 'Getting Started guide', exact: true }).click();
     await assertPage(0);
-    for (let index = 1; index < 6; index++) await next(index);
     await onboarding().getByRole('button', { name: 'Try a Practice Paper', exact: true }).click();
     await onboarding().waitFor({ state: 'detached' });
     await page.locator('.title-wrap h1').getByText('Welcome to PaperBridge (practice sample)', { exact: true }).waitFor();
@@ -327,6 +367,7 @@ async function run() {
     async function openGuideAt(step) {
       await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
       await page.getByRole('button', { name: 'Getting Started guide', exact: true }).click();
+      assert.equal(await onboarding().getByRole('button', { name: 'Try a Practice Paper' }).count(), 0);
       for (let index = 1; index <= step; index++) await next(index);
     }
     async function continueReading() {
@@ -338,6 +379,10 @@ async function run() {
     await openGuideAt(2);
     await onboarding().locator('[data-model-id="translategemma:27b"] button').click();
     await waitFor(() => pulls.length === 4, 'guide model download before backgrounding');
+    await continueReading();
+    await openGuideAt(2);
+    await step(2).getByText('Downloading…').waitFor();
+    assert.equal(pulls.length, 4, 'reopening the guide preserves the current transfer');
     await continueReading();
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('tab', { name: 'Models', exact: true }).click();

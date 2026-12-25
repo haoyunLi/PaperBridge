@@ -2,12 +2,6 @@ import AppKit
 import WebKit
 
 @MainActor
-private final class PreviewNavigation: NSObject, WKNavigationDelegate {
-    var loaded = false
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
-}
-
-@MainActor
 func nativeJournalPreviewSelections(fixtures: URL) throws -> [String: String] {
     struct Passage: Decodable { let name: String; let start: String; let end: String }
     let folder = fixtures.appendingPathComponent("tabbed")
@@ -23,17 +17,22 @@ func nativeJournalPreviewSelections(fixtures: URL) throws -> [String: String] {
     config.userContentController.addUserScript(WKUserScript(source: MarkdownPreviewView.Coordinator.selectionBridgeScript,
                                                            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 860, height: 640), configuration: config)
-    let navigation = PreviewNavigation()
-    web.navigationDelegate = navigation
+    web.navigationDelegate = receiver
     let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = web
-    web.loadHTMLString(MarkdownPreviewHTMLRenderer.render(markdown: markdown, title: "Tabbed"), baseURL: nil)
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    receiver.loadID = UUID()
+    receiver.isLoading = true
+    receiver.activeNavigation = web.loadHTMLString(
+        MarkdownPreviewHTMLRenderer.render(markdown: markdown, title: "Tabbed"), baseURL: nil
+    )
     func wait(_ condition: () -> Bool, _ message: String) throws {
         let deadline = Date().addingTimeInterval(12)
         while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.04)) }
         if !condition() { throw NSError(domain: "JournalPreview", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     }
-    try wait({ navigation.loaded }, "Native journal preview did not load")
+    try wait({ !receiver.isLoading }, "Native journal preview did not load")
     let select = """
         const root = document.querySelector('article');
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

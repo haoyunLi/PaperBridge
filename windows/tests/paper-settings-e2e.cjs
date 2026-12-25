@@ -214,8 +214,11 @@ async function run() {
     assert.equal(await page.getByLabel('Explanation language').inputValue(), 'French');
     await waitForSavedExplanation(page);
     await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
-    // Hold the real destination response to reproduce the CI race: B's text
-    // already matches the retained paste draft, but A is still displayed.
+    // Simulate a new, unsubmitted draft that matches the destination. A
+    // successful import now clears the submitted version as on Mac 1.11.
+    await openPasteText(page);
+    await page.locator('.paste-area').fill(textB);
+    // Hold the destination response while A is still displayed.
     await app.evaluate(({ ipcMain }, destinationId) => {
       const original = ipcMain._invokeHandlers.get('paper:load');
       if (!original) throw new Error('Missing production paper:load handler');

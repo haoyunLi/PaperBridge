@@ -65,4 +65,17 @@ export function remarkTeXDelimiters() {
     } },
     exit: { delimitedTeX(token) { this.exit(token); } }
   });
+  // remark-math parses one-line $$…$$ as inline. KaTeX rejects equation
+  // numbers (\\tag) there, even when the formula occupies its own paragraph.
+  return (tree, file) => {
+    const source = String(file);
+    for (const node of tree.children) {
+      if (node.type !== 'paragraph' || node.children.length !== 1) continue;
+      const math = node.children[0];
+      if (math.type === 'inlineMath' && /\\tag\*?\s*\{/.test(math.value) &&
+          source.startsWith('$$', math.position?.start.offset)) {
+        math.data.hProperties.className = ['language-math', 'math-display'];
+      }
+    }
+  };
 }

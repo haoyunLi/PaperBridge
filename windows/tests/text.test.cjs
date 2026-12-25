@@ -573,3 +573,23 @@ test('PDF line and page wrapping preserve compound hyphens and separate paragrap
     { text: 'another paragraph belongs to this page.', page: 2, endPage: undefined }
   ]);
 });
+
+test('1.11 guide recognizes shorter Chinese passages and legacy headings without changing source offsets', async () => {
+  const { readingMap, isHeading } = await import('../src/text.mjs');
+  const { documentOutline } = await import('../src/documentOutline.mjs');
+  const rows = lines => lines.map((text, i) => ({ text, id: i + 1 }));
+  const blocks = rows(['引言', '在双语阅读中，首先找到原文，再将段落与笔记一起保存。',
+    '2 研究方法', '准备两份练习文档，反复切换页面并核对每段笔记的位置。',
+    '实验结果', '结果显示，重开文档后仍能在原句上找到对应的笔记。']);
+  assert.deepEqual(readingMap(blocks).map(item => [item.id, item.paragraphID]), [['question', 2], ['method', 4], ['evidence', 6]]);
+  assert.deepEqual(documentOutline({ blocks }).map(item => item.id), [1, 3, 5]);
+  assert.equal(isHeading('2 研究方法'), true);
+  assert.equal(isHeading(blocks[5].text), false);
+  assert.deepEqual(readingMap(rows(['研究背景', '文'.repeat(17)])), []);
+  assert.deepEqual(readingMap(rows(['文'.repeat(18)])), []);
+  const legacy = rows(['Opening title', 'Introduction.\nThe reader reviews a fictional example and verifies each note against the source.',
+    'Methods.\nWe open the saved practice paper and return to the second paragraph without a model.']);
+  assert.deepEqual(readingMap(legacy).map(x => [x.sectionTitle, x.paragraphID]), [['Introduction', 2], ['Methods', 3]]);
+  assert.equal(readingMap(legacy)[1].excerpt, legacy[2].text);
+  assert.equal(legacy[2].text.indexOf('We open'), 9);
+});

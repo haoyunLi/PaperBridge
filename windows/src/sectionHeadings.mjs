@@ -2,6 +2,8 @@ import { protectMarkdown, restoreMarkdown } from './prompts.mjs';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const majorSectionHeadings = new Set([
+  '摘要', '引言', '背景', '研究背景', '相关工作', '方法', '研究方法', '材料与方法',
+  '实验', '实验结果', '结果', '讨论', '局限性', '结论', '致谢', '附录',
   'abstract', 'introduction', 'background', 'related work', 'method', 'methods',
   'methodology', 'materials and methods', 'experimental setup', 'experiments',
   'evaluation', 'results', 'discussion', 'conclusion', 'conclusions', 'appendix',
@@ -80,6 +82,15 @@ export function splitJoinedSections(value) {
 }
 
 export function detectedSectionTitle(value) {
-  const first = formatLeadingSectionHeading(value).split(firstLineBreak).map(trimWhitespace).find(Boolean);
+  const formatted = formatLeadingSectionHeading(value);
+  const end = formatted.search(firstLineBreak);
+  const first = end < 0 ? formatted : trimWhitespace(formatted.slice(0, end));
+  // Older imports added a dot before joining a section heading to the body.
+  // Never rewrite the stored paragraph or move an existing annotation offset.
+  if (end >= 0 && first.endsWith('.')) {
+    const label = first.slice(0, -1);
+    const name = label.replace(/^\p{Nd}+(?:\.\p{Nd}+)*\p{White_Space}+/u, '').toLowerCase();
+    if (majorSectionHeadings.has(name)) return label;
+  }
   return first && isLikelySectionHeading(first) ? first : null;
 }

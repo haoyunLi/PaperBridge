@@ -45,6 +45,45 @@
 .reader-top .undo-button { flex: none; margin: 0; padding: 7px; border: 1px solid #cfc6b8; }
 .reader-top button:focus-visible { outline: 2px solid #0a59d6; outline-offset: 2px; }
 
+.workspace > .reader-top:has(.reader-search-results) { flex-wrap: wrap; row-gap: 4px; }
+.reader-search-results {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #45566a;
+}
+.reader-search-results .icon-button { padding: 4px; }
+.reader-search-done, .reader-show-context {
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  color: #0a59d6;
+  background: transparent;
+  padding: 4px;
+  font: 12px/1.4 "Segoe UI", sans-serif;
+}
+.reader-search-done { margin-left: auto; }
+.reader-show-context { margin-top: 10px; justify-self: start; }
+.reader-search-done:hover, .reader-show-context:hover { background: #dce9ff; }
+.reader-show-context:focus-visible { outline: 2px solid #0a59d6; outline-offset: 2px; }
+.reader-list .block[aria-current="true"] { outline: 2px solid #0a59d6; outline-offset: -2px; }
+::highlight(paperbridge-reader-search) {
+  background-color: #ffc13f66;
+  text-decoration: underline 2px #0a59d6;
+}
+@media (forced-colors: active) {
+  ::highlight(paperbridge-reader-search) { background-color: Highlight; color: HighlightText; text-decoration-color: HighlightText; }
+}
+@media (max-height: 480px) {
+  .workspace > .reader-top:has(.reader-search-results) { row-gap: 1px; }
+  .reader-search-results .icon-button, .reader-search-done { padding: 2px; }
+}
+
 .reader-summary { margin: 10px 0 14px; }
 .reader-summary h2 { font: 22px Georgia, "Times New Roman", serif; margin: 0 0 5px; }
 .reader-summary p { color: #56606c; font-size: 12px; margin: 0; }

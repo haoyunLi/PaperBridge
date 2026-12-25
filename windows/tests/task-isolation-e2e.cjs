@@ -60,7 +60,7 @@ async function startDelayedPdf(page, app, requestNumber) {
 }
 
 async function assertPaperB(page) {
-  assert.equal(await page.locator('.title-wrap h1').innerText(), 'Pasted Text');
+  assert.equal(await page.locator('.title-wrap h1').innerText(), 'Abstract');
   assert.match(await page.locator('.document-preview').innerText(), /Paper B is the active workspace/);
   assert.equal(await page.locator('.notice.error').count(), 0);
   const status = await page.locator('.notice.info').allInnerTexts();

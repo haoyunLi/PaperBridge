@@ -273,7 +273,7 @@ async function run() {
       status: 'pending', highlights: [], notes: [] };
     const legacySummary = { source: 'Older comparison.', target: '较早的比较。', sourceLanguage: 'English', targetLanguage: 'Simplified Chinese',
       claims: [claim('Previous comparison', 1, 'We compare modelA and modelA')] };
-    const legacyPaper = { ...saved, id: legacyId, name: 'Legacy notation', sourceMode: 'mineru', mineruMarkdown: scientific,
+    const legacyPaper = { ...saved, id: legacyId, libraryTitle: '', name: 'Legacy notation', sourceMode: 'mineru', mineruMarkdown: scientific,
       blocks: [legacyBlock], mineruBlocks: [legacyBlock], summary: legacySummary, position: { tab: 'Reader', block: 1, displayMode: 'bilingual' } };
     fs.writeFileSync(path.join(paperDir, legacyId + '.json'), JSON.stringify(legacyPaper));
     fs.writeFileSync(path.join(workspace, 'last-paper.json'), JSON.stringify({ id: legacyId }));

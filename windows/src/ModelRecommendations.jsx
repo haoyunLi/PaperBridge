@@ -24,7 +24,7 @@ export function ModelMemoryGuide({ hardware, storage, models, className }) {
 }
 
 export function ModelCard({ model, installed, selected, active, disabled, storage, onAction }) {
-  return <article className={`model-card onboarding-model-card ${selected ? 'selected' : ''}`} data-model-id={model.id}>
+  return <article className={`model-card onboarding-model-card ${selected ? 'selected' : ''}`} aria-label={model.title} data-model-id={model.id}>
     <div className="model-card-copy"><div className="model-card-title"><h3>{model.title}</h3><span>{model.badge}</span>{installed && <b><Check size={12} /> Installed</b>}</div>
       <code>{model.id}</code><p>{model.detail}</p><small>{model.guidance}</small>
       {!installed && !hasEstimatedDownloadSpace(model, storage) && <small className="model-space-warning">
@@ -32,9 +32,10 @@ export function ModelCard({ model, installed, selected, active, disabled, storag
       </small>}
       <div className="model-card-meta"><span>About {model.downloadGB.toFixed(1)} GB download</span><a href={model.url} target="_blank" rel="noreferrer">Official model details</a></div>
     </div>
-    <button className={`button ${selected ? 'outline' : 'blue'}`} disabled={disabled || selected || active} onClick={onAction}>
-      {selected ? <Check size={14} /> : <Download size={14} />}{active ? 'Downloading…' : selected ? 'Selected' : installed ? 'Use model' : 'Download & use'}
-    </button>
+    {selected && !active ? <span className="model-selected"><Check size={14} /> Selected</span> :
+      <button className="button blue" disabled={disabled || active} aria-description={model.title} onClick={onAction}>
+        <Download size={14} />{active ? 'Downloading…' : installed ? 'Use model' : 'Download & use'}
+      </button>}
   </article>;
 }
 

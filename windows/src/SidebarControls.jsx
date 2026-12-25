@@ -61,6 +61,11 @@ export function SidebarAIStatus({ settings, service, ollamaError, refreshingMode
     <div className="sidebar-parser-status">
       <div className="sidebar-runtime-row"><span role="status" className="sidebar-runtime-label"><i className={available && !checkingParser ? 'ready' : ''} />{checkingParser ? 'Checking MinerU…' : available ? 'MinerU ready' : 'MinerU unavailable'}</span><button className="sidebar-refresh" aria-label="Refresh MinerU status" title="Refresh MinerU status" aria-busy={checkingParser} disabled={checkingParser || !enabled} onClick={() => setCheck(value => value + 1)}><RefreshCw size={14} /></button></div>
       <p className="sidebar-parser-message" title={parserMessage}>{parserMessage}</p>
+      {!checkingParser && <p className="sidebar-parser-message">{settings.pdfExtractionMode === 'pdfOnly'
+        ? 'Selectable PDF text only. OCR is off.'
+        : available ? 'Structured PDF extraction'
+        : settings.pdfExtractionMode === 'mineruOnly' ? 'MinerU is required by your parsing settings.'
+        : 'Use the built-in PDF reader or set up MinerU.'}</p>}
     </div>
     <p className="sidebar-pdf-available"><FileText size={13} /> Original PDF always available</p>
     <button className="sidebar-settings-button" onClick={onOpenSettings}><Settings2 size={14} /><span>Parser, Models &amp; Settings</span></button>

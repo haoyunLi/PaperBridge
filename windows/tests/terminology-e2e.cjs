@@ -171,16 +171,33 @@ async function run() {
     const termRow = page.locator('.term-row');
     await termRow.getByText('Self-attention', { exact: true }).waitFor();
     const remove = termRow.getByRole('button', { name: 'Remove Self-attention' });
+    const confirmation = page.getByRole('alertdialog', { name: 'Remove saved term?' });
+    const cancel = confirmation.getByRole('button', { name: 'Cancel' });
+    const confirm = confirmation.getByRole('button', { name: 'Remove', exact: true });
+    for (const dismiss of ['Escape', 'Cancel']) {
+      await remove.click();
+      await confirmation.getByText(/Self-attention → 自注意机制/).waitFor();
+      assert.equal(await cancel.evaluate(node => document.activeElement === node), true);
+      if (dismiss === 'Escape') await page.keyboard.press('Escape');
+      else await cancel.click();
+      await confirmation.waitFor({ state: 'hidden' });
+      assert.equal(readTerms().length, 4);
+      assert.equal(await termRow.count(), 1);
+    }
     await withWriteFailure(async saved => {
       assert.equal(saved.length, 4);
-      await remove.click();
+      await remove.click(); await confirm.click();
       await page.getByRole('alert').getByText(/Could not remove the term/).waitFor();
       assert.equal(await termRow.count(), 1);
     });
-    await remove.click();
+    await remove.click(); await confirm.click();
     await termRow.waitFor({ state: 'detached' });
     assert.equal(readTerms().length, 3);
     await page.getByRole('status').getByText('No matching terms. Try another word or translation.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Clear Search', exact: true }).click();
+    assert.equal(await termRow.count(), 3);
+    assert.equal(await page.getByPlaceholder('Search saved terms').evaluate(node => document.activeElement === node), true);
+    await page.getByPlaceholder('Search saved terms').fill('unknown');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Saved Terminology', exact: true }).click();
     assert.equal(await page.getByRole('textbox', { name: 'Search saved terms' }).inputValue(), '');

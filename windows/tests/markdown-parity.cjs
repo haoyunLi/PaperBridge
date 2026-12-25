@@ -312,7 +312,7 @@ async function run() {
     await page.getByRole('button', { name: 'Save note' }).click();
     await page.screenshot({ path: path.join(artifacts, 'markdown-parity-reader.png') });
     await page.getByRole('button', { name: 'Full Translation', exact: true }).click();
-    await page.getByRole('button', { name: 'Translate full paper', exact: true }).click();
+    await page.getByRole('button', { name: 'Build from Reader', exact: true }).click();
     await page.getByText('1 unfinished block(s) shown in the original language.', { exact: true }).waitFor();
     await page.getByText('Full translation saved with 1 unfinished block(s).', { exact: false }).waitFor();
     const draft = page.locator('[data-view-scope="fullTranslation"]');

@@ -4,6 +4,7 @@ import { parseMarkdown } from './markdownRendering.mjs';
 import { analysisAnnotations, annotationsMarkdown } from './annotationsMarkdown.mjs';
 import { referenceBlockIds, revalidateSummaryClaims, summaryNeedsTextRefresh, legacySummaryTextNotice, staleSummaryNotice } from './paper.mjs';
 import { connectedTranslationMarkdown } from './connectedTranslationExport.mjs';
+import { structuredBatchVersion } from './structuredTranslation.mjs';
 import { commonOutputLanguage, languageCodes, migrateOutputLanguages, normalizeOutputLanguage, readerOutputLanguage } from './outputLanguages.mjs';
 
 const knownLanguage = value => Object.hasOwn(languageCodes, value) ? value : null;
@@ -135,7 +136,7 @@ export function markdownDocuments(input, _legacyTargetLanguage, kind) {
   ];
   if (!kind) documents.push(analysis());
   if (paper.connectedTranslation) {
-    const rebuilt = !kind && structured && !paper.connectedStale;
+    const rebuilt = !kind && structured && !paper.connectedStale && !paper.connectedReplacement && paper.connectedBatchVersion !== structuredBatchVersion;
     const content = rebuilt ? translated : paper.connectedTranslation;
     const language = rebuilt ? readerLanguage : normalizeOutputLanguage(paper.connectedLanguage);
     documents.push(descriptor('full', 'Full Translation', connectedTranslationMarkdown(paper, undefined, content, rebuilt ? language : undefined), language));

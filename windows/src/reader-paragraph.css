@@ -40,8 +40,8 @@
 .reader-translation-side > .translation-text.done { background: transparent; }
 .reader-translation-side .pending { white-space: normal; }
 .reader-translation-side .failure { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font: 12px/1.5 "Segoe UI", sans-serif; }
-.app[data-display-mode="source"] :is(.reader-side-divider, .reader-translation-side),
-.app[data-display-mode="translation"] :is(.reader-side-divider, .reader-source-side) { display: none; }
+.block[data-reader-mode="source"] :is(.reader-side-divider, .reader-translation-side),
+.block[data-reader-mode="translation"] :is(.reader-side-divider, .reader-source-side) { display: none; }
 
 @media (forced-colors: active) {
   .reader-list > .block:not(.heading-block).current { outline: 2px solid Highlight; outline-offset: -2px; }

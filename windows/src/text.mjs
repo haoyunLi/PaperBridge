@@ -20,7 +20,7 @@ export const practiceParagraphs = [
   "Keep useful passages in bookmarks, retain your notes, and export the material you want to revisit. This sample requires no model until you choose an AI action."
 ];
 
-const headingNames = /^(?:\d+(?:\.\d+)*[.)]?\s*)?(abstract|introduction|background|related work|methods?|methodology|materials and methods|experimental setup|results?|experiments?|evaluation|discussion|limitations?|conclusions?|references|bibliography|appendix|acknowledg(?:e)?ments|摘要|引言|方法|结果|讨论|结论)\s*$/i;
+const headingNames = /^(?:\d+(?:\.\d+)*[.)]?\s*)?(abstract|introduction|background|related work|methods?|methodology|materials and methods|experimental setup|results?|experiments?|evaluation|discussion|limitations?|conclusions?|references|bibliography|appendix|acknowledg(?:e)?ments|摘要|引言|背景|研究背景|相关工作|方法|研究方法|材料与方法|实验|实验结果|结果|讨论|局限性|结论|致谢|附录)\s*$/i;
 const leadingNamedSection = /^(?:(?:\d+(?:\.\d+)*)\s+)?(?:abstract|introduction|background|related work|methods?|methodology|materials and methods|experimental setup|experiments?|evaluation|results?|discussion|conclusions?|appendix|acknowledg(?:e)?ments)(?:[.:])?\s+/i;
 export const pdfCaption = /^(?:figure|fig\.|table)\s+\d+[.:]/i;
 
@@ -214,11 +214,19 @@ export function readingMap(blocks, sections = sectionRanges(blocks)) {
     .replace(/^(?:\p{Nd}+(?:\.\p{Nd}+)*[.)]?|[ivx]+\.)\p{White_Space}+/u, '')
     .replace(/^[.:： ]+|[.:： ]+$/g, '');
   const byId = new Map(blocks.map(block => [block.id, block]));
-  const longEnough = block => block && countCharacters(trimExtractedWhitespace(block.text), 40) >= 40;
+  const longEnough = block => {
+    if (!block) return false;
+    let length = 0, han = 0;
+    for (const { segment } of chunkGraphemes.segment(trimExtractedWhitespace(block.text))) {
+      if (/^[\u4E00-\u9FFF]/u.test(segment)) han++;
+      if (++length >= 40) return true;
+    }
+    return length >= 18 && han >= 12;
+  };
   const topics = [
-    { id: 'question', title: 'The research question', question: 'What problem does this paper address?', headings: ['abstract', 'introduction', 'background', '摘要', '引言', '背景'] },
-    { id: 'method', title: 'The approach', question: 'How did the authors investigate it?', headings: ['method', 'methods', 'methodology', 'materials and methods', 'approach', 'model', 'architecture', '方法', '材料与方法'] },
-    { id: 'evidence', title: 'The evidence', question: 'Which experiments support the claims?', headings: ['results', 'experiments', 'evaluation', 'experimental results', '结果', '实验'] },
+    { id: 'question', title: 'The research question', question: 'What problem does this paper address?', headings: ['abstract', 'introduction', 'background', '摘要', '引言', '背景', '研究背景'] },
+    { id: 'method', title: 'The approach', question: 'How did the authors investigate it?', headings: ['method', 'methods', 'methodology', 'materials and methods', 'approach', 'model', 'architecture', '方法', '研究方法', '材料与方法'] },
+    { id: 'evidence', title: 'The evidence', question: 'Which experiments support the claims?', headings: ['results', 'experiments', 'evaluation', 'experimental results', '结果', '实验', '实验结果'] },
     { id: 'limits', title: 'Interpretation and limits', question: 'Where should the conclusions be treated cautiously?', headings: ['limitations', 'discussion', 'limitations and discussion', '讨论', '局限性'] },
     { id: 'conclusion', title: 'The takeaway', question: 'What do the authors conclude?', headings: ['conclusion', 'conclusions', 'concluding remarks', '结论'] }
   ];
@@ -236,7 +244,7 @@ export function readingMap(blocks, sections = sectionRanges(blocks)) {
       sectionTitle: section.title, paragraphID: sourceId, excerpt: byId.get(sourceId).text };
   }).filter(Boolean);
   if (matches.length) return matches;
-  const firstId = sections.flatMap(section => section.ids).find(id => longEnough(byId.get(id)));
+  const firstId = sections.flatMap(section => section.ids).find(id => countCharacters(byId.get(id)?.text || '', 40) >= 40);
   const first = byId.get(firstId);
   return first ? [{ id: 'beginning', title: 'Start at the beginning', question: 'Section headings were not identified reliably. Read the source before drawing conclusions.', sectionTitle: 'Opening passage', paragraphID: first.id, excerpt: first.text }] : [];
 }

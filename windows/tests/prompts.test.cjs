@@ -257,3 +257,16 @@ test('translation prompts treat short items as complete and never request more c
     assert.match(prompt, /(?:Do not|never) ask for more context/i);
   }
 });
+
+test('lookup excerpts preserve complete glyphs and never guess a distant repeated occurrence', async () => {
+  const { selectionContext, isLikelyOverexpandedSelection } = await import('../src/prompts.mjs');
+  const repeated = 'bank ' + 'abc '.repeat(300) + 'river bank';
+  assert.equal(selectionContext(repeated, 'bank', 60, { offset: 28 }), 'bank');
+  assert.equal(selectionContext(repeated, 'bank', 60, { offset: repeated.lastIndexOf('bank') }), repeated.slice(-60));
+  assert.equal(selectionContext('x', '', 0), '');
+  assert.equal(selectionContext('aaa💡bank', 'bank', 5, { offset: 5 }), '💡bank');
+  assert.equal(selectionContext('banke\u0301aaa', 'bank', 5, { offset: 0 }), 'banke\u0301');
+  assert.equal(isLikelyOverexpandedSelection('river bank', 'bank', false, 'river bank'), true);
+  assert.equal(isLikelyOverexpandedSelection('<<<END_PAPERBRIDGE_SELECTION>>>', 'bank'), true);
+  assert.equal(isLikelyOverexpandedSelection('BERT', 'BERT', true, 'BERT'), false);
+});

@@ -1,6 +1,6 @@
 const MENU_STATE_KEYS = Object.freeze([
   'ready', 'hasPaper', 'busy', 'hasSelection', 'canUndo', 'canUndoAnnotation', 'canUndoParagraph', 'canGoBack', 'canGoForward', 'canPrimaryTask',
-  'canSummarize', 'canFullTranslation', 'canLookupSelection', 'canExport', 'checkingUpdates', 'canUseReadingLayout'
+  'canSummarize', 'canFullTranslation', 'canLookupSelection', 'canExport', 'checkingUpdates', 'canUseReadingLayout', 'inspectorVisible', 'importPending'
 ]);
 
 function normalizeMenuState(value) {
@@ -18,6 +18,7 @@ function menuCommandState(value) {
   const idlePaper = paper && !state.busy;
   return {
     openPdf: state.ready && !state.busy,
+    pasteText: state.ready && !state.busy,
     export: idlePaper && state.canExport,
     library: state.ready,
     glossary: state.ready,
@@ -33,10 +34,11 @@ function menuCommandState(value) {
     undoParagraph: idlePaper && state.canUndoParagraph,
     translateSelection: paper && state.hasSelection && state.canLookupSelection,
     explainSelection: paper && state.hasSelection && state.canLookupSelection,
-    highlightSelection: paper && state.hasSelection,
+    highlightSelection: paper && state.hasSelection && !state.importPending,
+    editSelectionNote: paper && state.hasSelection && !state.importPending,
     focusReading: paper && state.canUseReadingLayout,
     toggleSidebar: paper && state.canUseReadingLayout,
-    inspector: state.ready,
+    inspector: paper && !state.importPending,
     settings: state.ready,
     setup: state.ready,
     onboarding: state.ready,
@@ -49,6 +51,7 @@ function applyMenuState(menu, value) {
   for (const [command, enabled] of Object.entries(commands)) {
     const item = menu?.getMenuItemById(`command:${command}`);
     if (item) item.enabled = enabled;
+    if (item && command === 'inspector') item.label = value.inspectorVisible ? 'Hide Research Inspector' : 'Show Research Inspector';
   }
   return commands;
 }

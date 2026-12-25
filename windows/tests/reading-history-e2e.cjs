@@ -357,7 +357,7 @@ async function run() {
     await forward.click();
     await translated.locator('.translation-text.done').getByText('结构化来源译文。', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Full Translation', exact: true }).click();
-    await page.getByRole('button', { name: 'Translate full paper', exact: true }).click();
+    await page.getByRole('button', { name: 'Build from Reader', exact: true }).click();
     await page.getByText('Structure-preserving full translation saved. Reader and the full draft share the same translations.', { exact: true }).waitFor();
     await saveViewNote(page, 'fullTranslation', '结构化来源译文。', 'MinerU full draft note');
     await back.click();

@@ -23,9 +23,8 @@
   .header > .header-tools{margin-top:12px}
 }
 @media(max-width:800px){.workspace > .header{padding-left:12px;padding-right:12px}}
-.app[data-display-mode="source"] .translation-text{display:none}
-.app[data-display-mode="translation"] .block:not(.heading-block) .source-text,
-.app[data-display-mode="translation"] .heading-block[data-heading-status="ok"] .source-text{display:none}
+.block[data-reader-mode="source"] .translation-text{display:none}
+.heading-block[data-reader-mode="translation"][data-heading-status="ok"] .source-text{display:none}
 .reader-list > .heading-block {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(50%);
@@ -78,7 +77,7 @@
 .heading-block > .heading-failure { margin: 0; color: #aa2923; font: 12px/1.4 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 .heading-block > :is(.edit-area, .quality-warning, .block-notes) { margin: 0; }
 .heading-block > .edit-area { padding-top: 0; }
-.app[data-display-mode="translation"] .heading-block[data-heading-status="ok"] > .block-header,
+.heading-block[data-reader-mode="translation"][data-heading-status="ok"] > .block-header,
 .heading-block:has(> .edit-area) > .block-header { grid-column: 1 / -1; }
 .document-preview{width:min(100%,var(--reader-width,920px));margin-left:auto;margin-right:auto;font-size:var(--reader-font,17px);line-height:var(--reader-line,1.6)}
 .document-preview table{border-collapse:collapse;display:block;max-width:100%;overflow:auto;font:0.88em "Segoe UI",sans-serif;margin:1.5em 0}
@@ -257,3 +256,12 @@
 @media(max-width:1399px){.app,.app.no-inspector{grid-template-columns:var(--document-sidebar-width) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}.app.no-sidebar,.app.no-sidebar.no-inspector,.app.focus{grid-template-columns:minmax(0,1fr)}.app.no-inspector,.app.focus{grid-template-rows:minmax(0,1fr)}.sidebar{grid-column:1;grid-row:1/span 2}.workspace{grid-column:2;grid-row:1}.app.no-sidebar .workspace,.app.no-sidebar .inspector,.app.focus .workspace{grid-column:1}.inspector{position:static;grid-column:2;grid-row:2;width:auto;height:clamp(190px,30vh,340px);max-height:none;border:0;border-top:1px solid #cfc6b8;box-shadow:0 -4px 25px #12203318}.inspector-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden}.inspector-primary,.inspector-supporting{overflow:auto}.inspector-supporting{border-left:1px solid #e6dfd5}.inspector-scroll{display:block;overflow:visible;padding:14px 16px}.inspector-section{min-width:0;max-width:none}.paragraph-explanation,.saved-annotations{max-height:none;margin:10px 14px}.main-scroll,.app.no-inspector .main-scroll,.app.focus .main-scroll{padding-bottom:50px}}
 @media(max-width:800px){.app,.app.no-inspector,.app.no-sidebar,.app.no-sidebar.no-inspector,.app.focus{grid-template-columns:minmax(0,1fr)}.workspace,.inspector,.app.no-sidebar .workspace,.app.no-sidebar .inspector{grid-column:1}.sidebar{grid-column:1;grid-row:1/span 2}.main-scroll,.app.no-inspector .main-scroll,.app.focus .main-scroll{padding:12px 12px 40px}}
 .update-banner{max-width:1000px;margin:0 auto 11px;padding:11px 14px;display:flex;align-items:center;gap:12px;background:#e7f0ff;border:1px solid #a7c7f0;border-radius:10px;color:#153964}.update-banner{flex-wrap:wrap}.update-banner .update-title,.update-banner .update-message{flex:0 0 100%;overflow-wrap:anywhere}.update-banner strong{font-size:13px}.update-banner p{font-size:11px;margin:3px 0 0}.update-settings{margin-top:14px}.update-settings .row{justify-content:space-between}.update-settings label{display:flex;align-items:center;gap:8px;font-weight:500}.update-settings input[type=checkbox]{width:auto;margin:0}
+
+.selection-toolbar.above { top: 16px; bottom: auto; }
+.quick-selection-actions { flex-wrap: wrap; }
+.lookup-caption { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0; }
+.lookup-caption small { min-width: 0; overflow-wrap: anywhere; }
+.lookup-caption .lookup-copy, .quick-selection-head button { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 28px; min-height: 28px; padding: 5px; color: #365373; background: transparent; border: 1px solid transparent; border-radius: 6px; }
+.lookup-caption .lookup-copy:hover, .quick-selection-head button:hover { background: #eaf2fd; border-color: #cbd9eb; }
+.lookup-caption .lookup-language, .quick-selection-actions .lookup-language { min-width: 0; max-width: 100%; border: 1px solid #cbd9eb; background: white; color: #254866; border-radius: 6px; font-size: 12px; padding: 5px; height: 30px; }
+.quick-selection-actions .lookup-language { flex: 1 1 116px; width: 116px; }

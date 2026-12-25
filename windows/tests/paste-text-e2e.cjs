@@ -209,25 +209,34 @@ async function run() {
     await input().fill(' \n\t ');
     assert.equal(await load().isDisabled(), true); assert.equal(await clear().isDisabled(), false);
     await paste().locator('.sidebar-paste-placeholder').waitFor({ state: 'visible' });
-    await clear().click(); assert.equal(await input().inputValue(), '');
+    const confirmClear = () => paste().getByRole('button', { name: 'Clear Text', exact: true }).click();
+    await clear().click(); await confirmClear(); assert.equal(await input().inputValue(), '');
     assert.equal(await clear().isDisabled(), true);
 
-    stage('new document Overview and retained inline draft');
-    await input().fill(textA); await loadPastedText(page);
-    assert.equal(await currentId(), idA); assert.equal(await currentTab(), 'Overview');
+    stage('cancel preserves the draft, Ctrl+Shift+V resumes it, Ctrl+Enter opens the submitted paper');
+    await input().fill(textA);
+    await paste().getByRole('button', { name: 'Cancel', exact: true }).click();
+    await input().waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+Shift+v');
+    await input().waitFor();
     assert.equal(await input().inputValue(), textA);
+    await waitFor(() => evaluate(() => document.activeElement?.matches('.paste-area')), 'keyboard paste command focuses the draft');
+    await page.keyboard.press('Control+Enter');
+    await ready(idA);
+    assert.equal(await currentId(), idA); assert.equal(await currentTab(), 'Overview');
+    assert.equal(await input().inputValue(), '');
     assert.notEqual(await page.locator('.document-details').getAttribute('open'), null);
     assert.notEqual(await paste().getAttribute('open'), null);
     assert.match(await page.locator('.workspace-status').innerText(), /Loaded Pasted Text with \d+ analysis paragraphs using Pasted text/);
     await waitFor(() => fs.existsSync(path.join(workspace, 'papers', `${idA}.json`)), 'first pasted paper saved');
     await paste().locator(':scope > summary').click();
     assert.equal(await input().isVisible(), false);
-    await openPasteText(page); assert.equal(await input().inputValue(), textA);
+    await openPasteText(page); assert.equal(await input().inputValue(), '');
 
     stage('pending note flush before importing a different document');
     await input().fill(textB); await selectAlpha();
     await pendingNoteThenLoad('Pending note before opening Beta.', idB);
-    assert.equal(await currentTab(), 'Overview'); assert.equal(await input().inputValue(), textB);
+    assert.equal(await currentTab(), 'Overview'); assert.equal(await input().inputValue(), '');
     assert.equal(hasNote(idA, 'Pending note before opening Beta.'), true);
     await expectPreloadNote(idB, 'Pending note before opening Beta.');
 
@@ -242,12 +251,13 @@ async function run() {
     await page.getByRole('dialog', { name: 'Repair Paragraph 2', exact: true }).getByRole('button', { name: 'Save', exact: true }).click();
     await page.locator('.paragraph-editor').waitFor({ state: 'hidden' });
     await waitFor(() => readPaper(idA).blocks[1].text === repaired, 'manual repair saved');
+    await input().fill(textA);
     await selectAlpha();
     await pendingNoteThenLoad('Newest same-document note before its old hash is loaded.', idA);
     await expectPreloadNote(idA, 'Newest same-document note before its old hash is loaded.');
     assert.equal(await currentTab(), 'Reader'); assert.equal(await page.locator('#block-2 .source-text').innerText(), repaired);
     await selectAlpha(); assert.equal(await note().inputValue(), 'Newest same-document note before its old hash is loaded.');
-    assert.equal(await input().inputValue(), textA, 'the original paste draft does not replace manually repaired source');
+    assert.equal(await input().inputValue(), '', 'opening the repaired original consumes only the submitted draft');
 
     stage('failed old-paper save blocks import and keeps retryable draft');
     await input().fill(textB); await selectAlpha();
@@ -335,7 +345,10 @@ async function run() {
       assert.equal(await input().inputValue(), longDraft);
       await screenshot(`paste-inline-zoom-${sample.zoom}.png`);
     }
-    await clear().click(); assert.equal(await input().inputValue(), '');
+    await clear().click();
+    await paste().getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(await input().inputValue(), longDraft);
+    await clear().click(); await confirmClear(); assert.equal(await input().inputValue(), '');
     assert.equal(await load().isDisabled(), true); assert.equal(await clear().isDisabled(), true);
     assert.equal(await currentId(), idC, 'Clear only clears the paste draft');
     assert.equal(hasNote(idA, newestNote), true);
