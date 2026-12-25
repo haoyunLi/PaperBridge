@@ -209,12 +209,27 @@ async function run() {
     await page.getByPlaceholder('What should you remember?').fill('PDF history note');
     await page.getByRole('button', { name: 'Save note', exact: true }).click();
     await page.getByRole('button', { name: 'Reader', exact: true }).click();
-    await page.locator('.saved-annotations .annotation-row').filter({ hasText: 'PDF history note' }).locator('button').first().click();
-    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Original' && document.querySelector('.pdf-toolbar')?.textContent.includes('page 2 of 2'));
-    await back.click();
-    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Reader');
+    const pdfNote = page.locator('.saved-annotations .annotation-row').filter({ hasText: 'PDF history note' }).locator('button').first();
+    await pdfNote.click();
+    await page.waitForFunction(() => document.querySelector('.inspector blockquote')?.textContent === 'Second page history target');
+    // Scrolling away keeps the selection alive. Following the same annotation
+    // again must still record the new viewport, even without a page-button click.
+    const onPdfPage = n => page.evaluate(n => document.querySelector('.tabs button.active')?.textContent === 'Original'
+      && document.querySelector('.pdf-toolbar')?.textContent.includes('page ' + n + ' of 2'), n);
+    await page.locator('.pdf-continuous').evaluate(host => { host.scrollTop = 0; });
+    await waitFor(() => onPdfPage(1), 'scroll to the first PDF page');
+    await pdfNote.click();
+    await waitFor(() => onPdfPage(2), 'same annotation reopens on page two');
+    await page.keyboard.press('Control+[');
+    await waitFor(() => onPdfPage(1), 'Back after revisiting the same annotation restores page one');
     await page.keyboard.press('Control+]');
-    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Original' && document.querySelector('.pdf-toolbar')?.textContent.includes('page 2 of 2'));
+    await waitFor(() => onPdfPage(2), 'Forward returns to page two');
+    await back.click();
+    await waitFor(() => onPdfPage(1), 'first page before returning to Reader');
+    await back.click();
+    await readingReady('Reader');
+    await forward.click();
+    await waitFor(() => onPdfPage(1), 'Forward to original PDF viewport');
     const native = await app.evaluate(({ Menu }) => ({
       back: Menu.getApplicationMenu().getMenuItemById('command:readingBack').enabled,
       forward: Menu.getApplicationMenu().getMenuItemById('command:readingForward').enabled

@@ -1,5 +1,5 @@
 import { anchorText } from './academicMarkdown.mjs';
-import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable } from './markdownAnchors.mjs';
+import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable, textAnnotationIdentity } from './markdownAnchors.mjs';
 import { isPdfScope, pdfAnchorKey, pdfAnnotationScope, pdfPageLabel } from './pdfAnchors.mjs';
 
 const sideOf = (item, kind) => ['source', 'translation'].includes(kind) ? kind
@@ -20,15 +20,6 @@ export function annotationLabel(item, { blockId, location, kind } = {}) {
   const label = { summarySource: 'Source Summary', summaryTarget: 'Target Summary',
     fullTranslation: 'Full Translation', paperArticle: 'Paper · document preview' }[scope] || 'Saved passage';
   return `${label} · ${side}`;
-}
-
-function textIdentity(item) {
-  if (typeof item.text !== 'string' || !item.text) return null;
-  const anchor = item.renderedAnchor;
-  if (anchor) return Number.isSafeInteger(anchor.offset) && anchor.offset >= 0 &&
-    typeof anchor.before === 'string' && typeof anchor.after === 'string'
-    ? ['rendered', item.text, anchor.offset, anchor.before, anchor.after] : null;
-  return Number.isSafeInteger(item.offset) && item.offset >= 0 ? ['text', item.text, item.offset] : null;
 }
 
 function pdfIdentity(item) {
@@ -54,13 +45,13 @@ export function savedAnnotations(paper) {
     const sequence = order++;
     const kind = sideOf(item, forcedKind);
     const scope = location === 'pdf' ? pdfAnnotationScope(item) : item.scope || (location === 'block' ? 'reader' : '');
-    let anchor = location === 'pdf' ? pdfIdentity(item) : textIdentity(item);
+    let anchor = location === 'pdf' ? pdfIdentity(item) : textAnnotationIdentity(item);
     let review = Boolean(item.needsReview);
     if (location === 'block') {
       const source = anchorText(block, kind);
       const markdown = blockMarkdown(block, kind);
       const resolved = resolvedBlockAnnotation(item, source, markdown);
-      anchor = textIdentity(resolved);
+      anchor = textAnnotationIdentity(resolved);
       review ||= !textAnchorAvailable(resolved, source, markdown, block);
     } else if (location === 'view') {
       if (scope === 'paperArticle') review ||= !paperArticleAnchorAvailable(paper, item);

@@ -1,5 +1,5 @@
 import { anchorText } from './academicMarkdown.mjs';
-import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable } from './markdownAnchors.mjs';
+import { blockMarkdown, resolvedBlockAnnotation, paperArticleAnchorAvailable, textAnchorAvailable, textAnnotationIdentity } from './markdownAnchors.mjs';
 import { pdfAnchorKey, pdfPageLabel, sourcePageLabel } from './pdfAnchors.mjs';
 
 function timestamp(value) {
@@ -16,15 +16,15 @@ function chronological(entries) {
 }
 
 function textAnchor(item, order) {
-  if (item.renderedAnchor && Number.isInteger(item.renderedAnchor.offset) && item.renderedAnchor.offset >= 0 &&
-      typeof item.renderedAnchor.before === 'string' && typeof item.renderedAnchor.after === 'string') {
-    const { offset, before, after } = item.renderedAnchor;
-    return ['rendered', item.text, offset, before, after];
-  }
-  if (!item.renderedAnchor && typeof item.text === 'string' && item.text && Number.isInteger(item.offset) && item.offset >= 0) return ['text', item.text, item.offset];
-  // A quote alone cannot distinguish two occurrences. Only an explicit common
-  // record ID can merge records whose saved range is unavailable.
-  return ['unresolved', item.id || order];
+  return textAnnotationIdentity(item) || ['unresolved', order];
+}
+
+function articleLabel(item) {
+  const mode = { source: 'Original', translation: 'Translation', bilingual: 'Bilingual' }[item.displayMode];
+  const side = item.kind === 'source' ? 'Original' : item.kind === 'translation' ? 'Translation' : '';
+  // A selection can cross from one side to the other. A translated view can
+  // also include untranslated paragraphs, so keep the actual starting side.
+  return ['Paper · document preview', mode, side && side !== mode && 'starts in ' + side].filter(Boolean).join(' · ');
 }
 
 function annotationRecords(paper) {
@@ -75,9 +75,10 @@ function annotationRecords(paper) {
   const scopes = { summarySource: ['Summary · source', paper.summary?.source], summaryTarget: ['Summary · translation', paper.summary?.target], fullTranslation: ['Full Translation', paper.connectedTranslation] };
   for (const [items, category] of [[paper.viewNotes, 'note'], [paper.viewHighlights, 'highlight']]) {
     for (const item of items || []) {
-      const identity = ['view', item.scope, item.kind || 'source', item.sourceMode, item.displayMode, textAnchor(item, order)];
+      const kind = item.scope === 'paperArticle' ? item.kind : item.kind || 'source';
+      const identity = ['view', item.scope, kind, item.sourceMode, item.displayMode, textAnchor(item, order)];
       if (item.scope === 'paperArticle') {
-        append('Paper · document preview', { ...item, needsReview: item.needsReview || !paperArticleAnchorAvailable(paper, item) }, category, identity);
+        append(articleLabel(item), { ...item, needsReview: item.needsReview || !paperArticleAnchorAvailable(paper, item) }, category, identity);
         continue;
       }
       const [label, source] = scopes[item.scope] || [item.scope, ''];

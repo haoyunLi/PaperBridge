@@ -100,6 +100,37 @@ test('PDF, article modes, summary sides and full-draft annotations keep distinct
   assert.match(appendix, /Summary · source · blue/);
   assert.match(appendix, /Summary · translation/);
   assert.match(appendix, /Full Translation/);
+  assert.match(appendix, /Paper · document preview · Bilingual · starts in Original/);
+  assert.match(appendix, /Paper · document preview · Translation · starts in Original/);
+});
+
+test('article exports identify the starting side without guessing it for legacy cross-paragraph selections', async () => {
+  const [, { analysisAnnotations, annotationsMarkdown }] = await modules;
+  const anchor = { scope: 'paperArticle', sourceMode: 'text', displayMode: 'bilingual', text: 'first\nThe',
+    renderedAnchor: { offset: 14, before: 'The first\nThe ', after: ' second\nThe second\n' } };
+  const paper = { blocks: ['The first', 'The second'].map((text, index) => ({ id: index + 1, text, translation: text, status: 'ok' })),
+    viewNotes: [{ ...anchor, kind: 'translation', body: 'Starts on the right.' }, { ...anchor, body: 'Legacy.' }] };
+  for (const output of [analysisAnnotations(paper, new Set()).appendix, annotationsMarkdown(paper)]) {
+    assert.match(output, /### Paper · document preview · Bilingual · starts in Translation\n\n> first\n> The/);
+    assert.match(output, /### Paper · document preview · Bilingual\n\n> first\n> The/);
+    assert.doesNotMatch(output, /review needed/);
+  }
+});
+
+test('repeated passages keep identical notes on different occurrences in both exports', async () => {
+  const [, { analysisAnnotations, annotationsMarkdown }] = await modules;
+  const paragraph = 'The measurement shows that the second signal is stable throughout the observation.';
+  const item = { scope: 'fullTranslation', text: 'signal', body: 'Check again.',
+    renderedAnchor: { offset: paragraph.length + 1 + paragraph.indexOf('signal'), before: 'second ', after: ' is' } };
+  const occurrence = ordinal => ({ ...item, renderedAnchor: { ...item.renderedAnchor,
+    passage: { paragraph, ordinal, offset: paragraph.indexOf('signal') } } });
+  const paper = { blocks: [], connectedTranslation: [paragraph, paragraph].join('\n\n'),
+    viewNotes: [occurrence(1), occurrence(0), occurrence(0)], viewHighlights: [{ ...occurrence(1), body: undefined, color: 'teal' }] };
+  const analysis = analysisAnnotations(paper, new Set()).appendix;
+  assert.equal(occurrences(analysis, '### Full Translation'), 2);
+  assert.equal(occurrences(analysis, 'Note: Check again.'), 2);
+  assert.equal(occurrences(annotationsMarkdown(paper), 'Check again.'), 2);
+  assert.doesNotMatch(analysis, /review needed/);
 });
 
 test('undated legacy records keep stable relative order and ambiguous missing ranges are not coalesced', async () => {

@@ -1859,15 +1859,27 @@ function App() {
       } finally { finishReadingRestore(owner); }
     });
   }
-  function goBackInReading() {
-    const destination = readingHistory.current.goBack(currentReadingLocation(), canRestoreReadingLocation);
+  function followReadingHistory(direction, pdfOnly = false) {
+    const current = currentReadingLocation();
+    if (!current) return;
+    // A PDF's own Previous/Next View links must not leave the document or
+    // consume the user's cross-tab Back and Forward entries.
+    const allowed = target => canRestoreReadingLocation(target) && (!pdfOnly ||
+      (target.tab === current.tab && target.sourceMode === current.sourceMode &&
+        (target.tab === 'Original' || target.tab === 'Paper' && target.displayMode === 'source')));
+    const history = readingHistory.current;
+    const destination = direction === 'back' ? history.goBack(current, allowed) : history.goForward(current, allowed);
+    if (!destination) return;
     syncReadingHistory();
     restoreReadingLocation(destination);
   }
-  function goForwardInReading() {
-    const destination = readingHistory.current.goForward(currentReadingLocation(), canRestoreReadingLocation);
-    syncReadingHistory();
-    restoreReadingLocation(destination);
+  function goBackInReading() { followReadingHistory('back'); }
+  function goForwardInReading() { followReadingHistory('forward'); }
+  function resumeReading() {
+    if (!paperRef.current) return;
+    recordReadingJump();
+    changeSearch('');
+    setTab('Reader');
   }
   function navigateToTab(target) {
     if (!paperRef.current || target === tab) return;
@@ -1912,18 +1924,18 @@ function App() {
   function hideQuickSelection() {
     setSelection(current => current?.showQuickLookup ? { ...current, showQuickLookup: false } : current);
   }
-  function hideOffscreenLookup(host) {
-    if (!selectionRef.current?.showQuickLookup) return;
+  function selectionInViewport(host, firstLineOnly = false) {
     const selected = window.getSelection();
-    if (host && selected?.rangeCount) {
-      const range = selected.getRangeAt(0);
-      if (host.contains(range.commonAncestorContainer)) {
-        const bounds = range.getBoundingClientRect(), viewport = host.getBoundingClientRect();
-        if (bounds.bottom > viewport.top && bounds.top < viewport.bottom &&
-            bounds.right > viewport.left && bounds.left < viewport.right) return;
-      }
-    }
-    hideQuickSelection();
+    if (!host || !selected?.rangeCount || selected.isCollapsed) return false;
+    const range = selected.getRangeAt(0);
+    if (!host.contains(range.commonAncestorContainer)) return false;
+    const bounds = firstLineOnly ? range.getClientRects()[0] : range.getBoundingClientRect();
+    const viewport = host.getBoundingClientRect();
+    return bounds && bounds.bottom > viewport.top && bounds.top < viewport.bottom &&
+      bounds.right > viewport.left && bounds.left < viewport.right;
+  }
+  function hideOffscreenLookup(host) {
+    if (selectionRef.current?.showQuickLookup && !selectionInViewport(host)) hideQuickSelection();
   }
   function openSelectionInspector() {
     if (!paper || !selection || pendingImport || modal) return;
@@ -4301,7 +4313,7 @@ function App() {
       if (!switchSourceMode(item.sourceMode)) return;
     } else {
       recordReadingJump(location => location.tab === targetTab && (!article || location.displayMode === item.displayMode)
-        && selectionRef.current && sameViewAnchor(selectionRef.current, item));
+        && selectionRef.current && sameViewAnchor(selectionRef.current, item) && selectionInViewport(mainScrollRef.current, true));
       invalidateReadingScroll();
     }
     if (article) changeDisplayMode(item.displayMode);
@@ -4314,8 +4326,9 @@ function App() {
     if (item.needsReview && !recheck) { setError('This saved PDF annotation needs review before it can be opened.'); return; }
     const scope = pdfAnnotationScope(item);
     const targetTab = scope === 'paperPdf' ? 'Paper' : 'Original';
-    recordReadingJump(location => location.tab === targetTab && selectionRef.current?.scope === scope
-      && samePdfSelection(item, selectionRef.current));
+    recordReadingJump(location => location.tab === targetTab && location.page === item.page &&
+      (scope !== 'paperPdf' || location.displayMode === 'source') && selectionRef.current?.scope === scope &&
+      samePdfSelection(item, selectionRef.current) && selectionInViewport(mainScrollRef.current?.querySelector('.pdf-continuous'), true));
     setInspector(true); setTab(targetTab); setPageNumber(item.page);
     if (scope === 'paperPdf') setDisplayMode('source');
     setPdfNavigation({ ...item, needsReview: false, recheck, scope, id: crypto.randomUUID() });
@@ -4838,7 +4851,8 @@ function App() {
             annotations={pdfAnnotationsFor(paper, 'paperPdf')}
             selected={selection?.scope === 'paperPdf' ? selection : null}
             navigation={pdfNavigation?.scope === 'paperPdf' ? pdfNavigation : null}
-            onBack={goBackInReading} onForward={goForwardInReading} onLinkJump={recordReadingJump} onPage={(...args) => changePdfPage('paperPdf', ...args)}
+            onBack={() => followReadingHistory('back', true)} onForward={() => followReadingHistory('forward', true)}
+            onLinkJump={recordReadingJump} onPage={(...args) => changePdfPage('paperPdf', ...args)}
             onScrollSelection={hideOffscreenLookup}
             onSelect={anchor => selectPdf(anchor, 'paperPdf')}
             onNavigate={pdfNavigationReady}
@@ -4889,7 +4903,8 @@ function App() {
           annotations={pdfAnnotationsFor(paper, 'pdf')}
           selected={selection?.scope === 'pdf' ? selection : null}
           navigation={pdfNavigation?.scope !== 'paperPdf' ? pdfNavigation : null}
-          onBack={goBackInReading} onForward={goForwardInReading} onLinkJump={recordReadingJump} onPage={(...args) => changePdfPage('pdf', ...args)}
+          onBack={() => followReadingHistory('back', true)} onForward={() => followReadingHistory('forward', true)}
+          onLinkJump={recordReadingJump} onPage={(...args) => changePdfPage('pdf', ...args)}
           onScrollSelection={hideOffscreenLookup}
           onSelect={anchor => selectPdf(anchor, 'pdf')}
           onNavigate={pdfNavigationReady}
@@ -4899,7 +4914,7 @@ function App() {
           onReader={openPdfReader}
           onRecoverText={() => reextractAsNew(paper.id, pageNumber)} busy={Boolean(busy)}
         />}
-        {paper && tab === 'Summary' && <OverviewView paper={paper} sections={sections} busy={busy} status={status} canSummarize={canSummarize} summarize={requestSummary} navigate={navigate} onSelect={captureViewSelection} expandedOverview={expandedOverview} issues={extractionIssues} onOriginal={() => compareOriginal()} onReader={() => navigateToTab('Reader')} translatedCount={translatedCount} paragraphCount={translatableCount} setupSummary={summarySetup ? () => openTaskSetup(summarySetup) : null} />}
+        {paper && tab === 'Summary' && <OverviewView paper={paper} sections={sections} busy={busy} status={status} canSummarize={canSummarize} summarize={requestSummary} navigate={navigate} onSelect={captureViewSelection} expandedOverview={expandedOverview} issues={extractionIssues} onOriginal={() => compareOriginal()} onReader={resumeReading} translatedCount={translatedCount} paragraphCount={translatableCount} setupSummary={summarySetup ? () => openTaskSetup(summarySetup) : null} />}
         {paper && tab === 'Full Translation' && <div className={pdfFacsimile ? 'content-column pdf-comparison-column' : 'content-column'}>
           <div className="section-heading" style={{ flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 230px' }}><h2>Connected full translation</h2><p>{structuredFull

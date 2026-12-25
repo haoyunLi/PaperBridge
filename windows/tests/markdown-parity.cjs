@@ -447,6 +447,7 @@ async function run() {
       const saved = list.filter(item => item.scope === 'paperArticle');
       assert.equal(saved.length, 1);
       assert.equal(saved[0].text, crossQuote);
+      assert.equal(saved[0].kind, 'source');
       assert.equal(saved[0].displayMode, 'bilingual');
       assert.equal(saved[0].sourceMode, 'mineru');
       assert.equal(saved[0].renderedSource, undefined);
@@ -460,7 +461,7 @@ async function run() {
     const crossExport = await app.evaluate(() => globalThis.__sharedMarkdownExport);
     assert.ok(crossExport.includes('## Other Saved Highlights and Notes'));
     assert.ok(crossExport.includes('> Score\n> Attention\t42\n\nNote: Methods comparison across cells'));
-    assert.ok(crossExport.includes('### Paper · document preview · amber\n\n> ' + crossQuote.replaceAll('\n', '\n> ') + '\n\nNote: ' + crossNote));
+    assert.ok(crossExport.includes('### Paper · document preview · Bilingual · starts in Original · amber\n\n> ' + crossQuote.replaceAll('\n', '\n> ') + '\n\nNote: ' + crossNote));
     assert.equal(crossExport.split(crossNote).length - 1, 1, 'the same-range highlight and note export together');
 
     await page.getByLabel('Paper display mode').selectOption('translation');

@@ -160,6 +160,26 @@ function matchesTextAt(source, offset, text) {
     source?.slice(offset, offset + text.length) === text;
 }
 
+function validPassage({ paragraph, ordinal, offset }, text) {
+  return Number.isSafeInteger(ordinal) && ordinal >= 0 && typeof paragraph === 'string' &&
+    matchesTextAt(paragraph, offset, text);
+}
+
+// The Inspector and both exports must group the same occurrence. After a
+// regenerated introduction, two different paragraphs can have identical
+// historical offsets and surrounding text. Navigation uses the ordinal too.
+export function textAnnotationIdentity(item) {
+  if (typeof item.text !== 'string' || !item.text) return null;
+  const anchor = item.renderedAnchor;
+  if (!anchor) return Number.isSafeInteger(item.offset) && item.offset >= 0 ? ['text', item.text, item.offset] : null;
+  if (!hasRenderedAnchor(item) || !Number.isSafeInteger(anchor.offset)) return null;
+  const identity = ['rendered', item.text, anchor.offset, anchor.before, anchor.after];
+  if (!anchor.passage) return identity;
+  if (!validPassage(anchor.passage, item.text)) return null;
+  const { paragraph, ordinal, offset } = anchor.passage;
+  return [...identity, paragraph, ordinal, offset];
+}
+
 export function matchingTextOffset(from, to, text, offset) {
   if (!matchesTextAt(from, offset, text)) return null;
   if (from === to) return offset;
@@ -189,8 +209,7 @@ export function markdownAnnotationOffset(rendered, item, source = rendered) {
   if (item.renderedAnchor ? !hasRenderedAnchor(item) : !Number.isInteger(item.offset) || item.offset < 0) return null;
   if (item.renderedAnchor?.passage) {
     const { paragraph, ordinal, offset } = item.renderedAnchor.passage;
-    if (!Number.isSafeInteger(ordinal) || ordinal < 0 || typeof paragraph !== 'string' ||
-        !matchesTextAt(paragraph, offset, item.text)) return null;
+    if (!validPassage(item.renderedAnchor.passage, item.text)) return null;
     const starts = paragraphStarts(rendered, paragraph);
     const start = starts[ordinal] ?? (starts.length === 1 ? starts[0] : null);
     return start === null ? null : start + offset;
@@ -257,9 +276,9 @@ export function sameTextAnchor(left, right) {
     return markdownAnnotationOffset(captured.renderedText, saved, captured.anchorSource) === captured.displayOffset;
   }
   if (!left.renderedAnchor && !right.renderedAnchor) return left.offset === right.offset;
-  const a = left.renderedAnchor;
-  const b = right.renderedAnchor;
-  return Boolean(a && b && a.offset === b.offset && a.before === b.before && a.after === b.after);
+  const a = textAnnotationIdentity(left);
+  const b = textAnnotationIdentity(right);
+  return Boolean(a && b && a.length === b.length && a.every((part, index) => part === b[index]));
 }
 
 export function sameViewAnchor(left, right) {

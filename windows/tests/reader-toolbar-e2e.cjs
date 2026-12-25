@@ -205,6 +205,8 @@ async function run() {
     await waitFor(async () => (await firstBlock()) === 'block-5', 'filtered viewport at block five');
     await page.getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByRole('button', { name: 'Start Reading', exact: true }).click();
+    await waitFor(async () => (await firstBlock()) === 'block-20' && (await search().inputValue()) === '',
+      'Start Reading clears the filter and returns to the full article at its pre-search position');
     await page.getByRole('button', { name: 'Back to previous reading location', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Overview');
     await page.getByRole('button', { name: 'Reader', exact: true }).click();

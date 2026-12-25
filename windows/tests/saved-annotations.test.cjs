@@ -6,6 +6,57 @@ const note = (extra = {}) => ({ id: 'same-id', text: 'quote', offset: 0, body: '
 const block = (extra = {}) => ({ id: 1, text: 'quote then quote', translation: 'quote then quote', ...extra });
 const paper = (extra = {}) => ({ blocks: [block()], summary: { source: 'quote', target: 'quote' },
   connectedTranslation: 'quote', ...extra });
+
+test('deleting a repeated passage leaves the other occurrence intact after inserting an introduction', async () => {
+  const { savedAnnotations, removeSavedAnnotationRecords } = await helpers;
+  const { generatedSelectionOffsets, markdownAnnotationOffset, sameTextAnchor } = await import('../src/markdownAnchors.mjs');
+  const { generatedViewText } = await import('../src/markdownRendering.mjs');
+  const paragraph = 'The measurement shows that the second signal is stable throughout the observation.';
+  const original = [paragraph, paragraph].join('\n\n');
+  const revised = paragraph.replace('second', 'fourth') + '\n\n' + original;
+  for (const scope of ['fullTranslation', 'summarySource', 'summaryTarget']) {
+    const context = generatedViewText(scope, revised);
+    const viewNotes = [original, revised].map(markdown => {
+      const rendered = generatedViewText(scope, markdown);
+      const text = 'signal';
+      const offset = rendered.indexOf(text, rendered.indexOf(text) + 1);
+      const { renderedAnchor } = generatedSelectionOffsets({ context: rendered, text, offset }, markdown);
+      return note({ scope, text, offset: null, renderedAnchor });
+    });
+    const [{ passage: oldPosition, ...oldAnchor }, { passage: newPosition, ...newAnchor }] = viewNotes.map(item => item.renderedAnchor);
+    assert.deepEqual([oldPosition.ordinal, newPosition.ordinal], [1, 0]);
+    assert.deepEqual(oldAnchor, newAnchor, 'The saved absolute offset and surrounding text collide');
+    assert.equal(sameTextAnchor(...viewNotes), false);
+    const positions = viewNotes.map(item => markdownAnnotationOffset(context, item, revised));
+    assert.equal(positions[0], context.lastIndexOf('signal'));
+    assert.equal(positions[1], newAnchor.offset);
+    const viewHighlights = viewNotes.map(({ body, ...item }) => ({ ...item, color: 'amber' }));
+    const input = freeze(paper({ connectedTranslation: revised, summary: { source: revised, target: revised }, viewNotes, viewHighlights }));
+    const entries = savedAnnotations(input);
+    assert.deepEqual(entries.map(entry => [entry.review, entry.notes.length, entry.highlights.length]), [[false, 1, 1], [false, 1, 1]]);
+    for (const index of [0, 1]) {
+      const changed = removeSavedAnnotationRecords(input, entries[index].records);
+      assert.deepEqual(changed.viewNotes, [viewNotes[1 - index]]);
+      assert.deepEqual(changed.viewHighlights, [viewHighlights[1 - index]]);
+    }
+  }
+});
+
+test('legacy rendered anchors never inherit a newer ordinal and corrupt ordinals do not group by reused ID', async () => {
+  const { savedAnnotations } = await helpers;
+  const { sameTextAnchor } = await import('../src/markdownAnchors.mjs');
+  const { analysisAnnotations } = await import('../src/annotationsMarkdown.mjs');
+  const anchor = { offset: 0, before: '', after: '' };
+  const legacy = note({ scope: 'fullTranslation', renderedAnchor: anchor });
+  const withOrdinal = ordinal => ({ ...legacy, renderedAnchor: { ...anchor, passage: { paragraph: 'quote', ordinal, offset: 0 } } });
+  const tagged = withOrdinal(0);
+  assert.equal(sameTextAnchor(legacy, tagged), false);
+  assert.equal(sameTextAnchor(tagged, legacy), false);
+  const input = paper({ connectedTranslation: 'quote\n\nquote', viewNotes: [legacy, tagged, withOrdinal(-1), withOrdinal(-1)] });
+  assert.deepEqual(savedAnnotations(input).map(entry => entry.review), [false, false, true, true]);
+  assert.equal(analysisAnnotations(input, new Set()).appendix.split('Note: A saved note').length - 1, 4);
+});
+
 test('failed navigation marks only the selected anchor group even with duplicate or absent IDs', async () => {
   const { savedAnnotations, markSavedAnnotationRecordsForReview } = await helpers;
   for (const id of ['same-id', undefined]) {

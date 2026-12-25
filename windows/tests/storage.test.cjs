@@ -179,6 +179,68 @@ test('interrupted save prefers the newer same-ID body, repairs a stale recent co
   assert.deepEqual(createStore(root).list(), []);
 });
 
+test('malformed document annotations cannot replace a readable backup or crash the Inspector', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-annotation-recovery-');
+  const id = '4'.repeat(64), file = path.join(root, 'papers', id + '.json');
+  const store = createStore(root);
+  const legacy = { id, blocks: [{ id: 1, text: 'Source', notes: ['Legacy note'] }],
+    viewNotes: [{ text: 'Source', body: 'Keep this note' }], pdfHighlights: [{ page: 2, text: 'Evidence' }] };
+  store.savePaper(legacy);
+  const backup = fs.readFileSync(file);
+  fs.copyFileSync(file, file + '.backup');
+  for (const key of ['viewNotes', 'viewHighlights', 'pdfNotes', 'pdfHighlights']) {
+    for (const broken of [{}, [null], [[]]]) {
+      const damaged = { ...legacy, [key]: broken };
+      assert.throws(() => store.savePaper(damaged), /Invalid paper workspace/);
+      fs.writeFileSync(file, JSON.stringify(damaged));
+      const reopened = createStore(root);
+      const recovered = reopened.paper(id);
+      assert.deepEqual(recovered.viewNotes, legacy.viewNotes);
+      assert.deepEqual(recovered.pdfHighlights, legacy.pdfHighlights);
+      assert.deepEqual(recovered.blocks, legacy.blocks);
+      assert.deepEqual(recovered[key], legacy[key]);
+      reopened.savePaper(recovered);
+      assert.deepEqual(fs.readFileSync(file + '.backup'), backup);
+    }
+  }
+});
+
+test('a missing or damaged index cannot hide a newer recent copy of the same paper', t => {
+  const root = temporaryWorkspace(t, 'paperbridge-recent-without-index-');
+  const id = '5'.repeat(64), index = path.join(root, 'library-index.json');
+  const recent = path.join(root, 'last-workspace.json');
+  const store = createStore(root);
+  store.savePaper({ id, name: 'Evidence', blocks: [{ id: 1, text: 'Source' }], position: { page: 1 } });
+  store.markPaperOpened(id);
+  store.updateLibraryMetadata({ id, title: 'Label from backup', tags: ['keep'] });
+  const oldIndex = fs.readFileSync(index);
+  const first = JSON.parse(fs.readFileSync(recent));
+  const latest = { ...first, position: { page: 2 }, updatedAt: new Date(Date.parse(first.updatedAt) + 1000).toISOString(),
+    blocks: [{ ...first.blocks[0], translation: '原文', status: 'ok', notes: ['Newest'] }] };
+  for (const withBackup of [true, false]) {
+    if (withBackup) {
+      fs.writeFileSync(index, '{interrupted');
+      fs.writeFileSync(index + '.backup', oldIndex);
+    } else {
+      fs.rmSync(index, { force: true });
+      fs.rmSync(index + '.backup', { force: true });
+    }
+    fs.writeFileSync(recent, JSON.stringify(latest));
+    const reopened = createStore(root);
+    assert.deepEqual(reopened.paper(id).position, latest.position);
+    const snapshot = bootstrapSnapshot(reopened, 'test');
+    assert.equal(snapshot.lastPaperId, id);
+    assert.equal(snapshot.library[0].translatedCount, 1);
+    if (withBackup) assert.equal(snapshot.library[0].name, 'Label from backup');
+    assert.deepEqual(reopened.paper(id).blocks, latest.blocks);
+    for (const other of [{ id: '6'.repeat(64) }, { updatedAt: first.updatedAt },
+      { updatedAt: '2000-01-01T00:00:00.000Z' }, { viewHighlights: [null] }]) {
+      fs.writeFileSync(recent, JSON.stringify({ ...latest, ...other }));
+      assert.deepEqual(reopened.paper(id).position, first.position);
+    }
+  }
+});
+
 test('a Windows lock on the backup prevents overwriting a good primary until retry',
   { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
     const root = temporaryWorkspace(t, 'paperbridge-locked-backup-');

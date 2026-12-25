@@ -22,6 +22,15 @@
 | 单页 PDF 划词 | 从可见文字层按选区位置提取上下文。跨页只发送选段。悬停看翻译和解释语言，选译文时翻转方向 | [PDF 上下文](tests/selection-explanation-context.test.cjs) · [浮窗](tests/reader-review-e2e.cjs) |
 | 预览长文、切换文档 | 长文滚动复用定位信息，避免旧图片解码完成后抢走新位置。重开时区分重复段落和重复选词 | [1,000 段预览](tests/markdown-interaction-e2e.cjs) |
 
+### 0.2.171 阅读与恢复复查
+
+| 用户操作 | Windows 行为 | 检查入口 |
+| --- | --- | --- |
+| 搜索后从概览开始阅读 | Start Reading 返回搜索前的全文位置。返回概览再点普通 Reader 标签仍能找回当时的筛选和滚动位置 | [工具栏](tests/reader-toolbar-e2e.cjs) |
+| 重新定位同一条批注 | 滚离选区后再点它，返回键会恢复刚才的位置。PDF 的上一视图与下一视图链接只能在当前 PDF 视图内使用，应用的前进与后退仍可跨标签 | [历史](tests/reading-history-e2e.cjs) · [PDF 内置链接](tests/pdf-named-actions-e2e.cjs) |
+| 在重复段落中标注同一句话 | 摘要和独立全文按段落及出现顺序区分笔记。检查器删除和导出都保留另一处标注。跨段笔记导出显示阅读模式和起始一侧 | [笔记列表](tests/saved-annotations.test.cjs) · [导出](tests/analysis-annotations.test.cjs) |
+| 主存档、最近副本或索引损坏 | 笔记和高亮列表损坏时尝试可读的副本。索引丢失或只能从备份恢复时，核对同一篇论文的较新快照。保留可用的本地标题与标签 | [实际重启](tests/last-opened-e2e.cjs) · [存储](tests/storage.test.cjs) |
+
 ## 快捷键与更新
 
 | 用户操作 | Windows 行为 | 检查入口 |

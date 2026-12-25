@@ -359,6 +359,40 @@ async function run() {
     assert.equal(snapshot.library.length, 2);
     assert.deepEqual(bodyFiles(paperBId), beforeLabelB, 'Recovering another paper must not rewrite the labeled legacy paper');
     stages.push('Unreadable labels survive full restart; genuine same-text UI reimport and another restart recover the same ID with index labels');
+    // A parseable paper can still contain invalid annotation arrays. Open
+    // the real inspector after recovery, including a second restart with a
+    // stale primary and damaged library index.
+    await close();
+    const primary = paperFile(paperAId);
+    const recentBody = path.join(workspace, 'last-workspace.json');
+    const saved = JSON.parse(fs.readFileSync(primary, 'utf8'));
+    const annotated = (body, translation, updatedAt) => ({
+      ...saved, inspectorOpen: true, updatedAt, position: { ...saved.position, tab: 'Reader', displayMode: 'bilingual' },
+      blocks: saved.blocks.map((block, i) => i !== 1 ? block : { ...block, translation, status: 'ok',
+        notes: [{ id: 'restored-note', kind: 'source', text: 'Paper A', offset: 0, body }] })
+    });
+    const prior = annotated('Retained backup note', '备份译文。', '2025-02-01T12:00:00Z');
+    const newest = annotated('Most recent note', '最近保存的译文。', '2025-02-02T12:00:00Z');
+    const showRecovered = async expected => {
+      await launch();
+      await page.getByRole('heading', { name: 'Recovery label A', exact: true }).waitFor({ timeout: 20000 });
+      const block = expected.blocks[1];
+      await page.locator('.saved-annotations .annotation-row').filter({ hasText: block.notes[0].body }).waitFor();
+      await page.locator('.reader-list').getByText(block.translation, { exact: true }).waitFor();
+      assert.deepEqual((await loadedPaper(paperAId)).tags, ['recover', '保留']);
+    };
+    fs.writeFileSync(primary + '.backup', JSON.stringify(prior));
+    fs.writeFileSync(primary, JSON.stringify({ ...prior, viewNotes: [null] }));
+    fs.writeFileSync(recentBody, JSON.stringify({ ...prior, pdfHighlights: {} }));
+    await showRecovered(prior);
+    await close();
+    fs.copyFileSync(libraryIndexFile, libraryIndexFile + '.backup');
+    fs.writeFileSync(libraryIndexFile, '{invalid');
+    fs.writeFileSync(primary, JSON.stringify(prior));
+    fs.writeFileSync(recentBody, JSON.stringify(newest));
+    await showRecovered(newest);
+    stages.push('Inspector and bilingual Reader restore notes, translations and labels after annotation or index damage');
+
     const oldExtraction = path.join(workspace, 'mineru', paperAId, 'paper.md');
     const incompleteSave = paperFile(paperBId) + '.backup.12345.tmp';
     fs.mkdirSync(path.dirname(oldExtraction), { recursive: true });

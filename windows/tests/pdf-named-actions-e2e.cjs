@@ -24,9 +24,33 @@ async function run() {
     }, source);
     await page.getByRole('button', { name: 'Open PDF', exact: true }).first().click();
     await page.getByRole('heading', { name: path.basename(source), exact: true }).waitFor();
-    await openWorkspaceView(page, 'Original');
+    await openWorkspaceView(page, 'Overview');
+    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Overview' &&
+      document.querySelector('.main-scroll')?.getAttribute('aria-busy') === 'false');
+    await page.getByRole('button', { name: 'View Original', exact: true }).click();
     const toolbar = n => page.getByText('Exact original PDF · page ' + n + ' of 4', { exact: true });
     const printed = (n, label) => page.locator('.textLayer[data-page="' + n + '"]').getByText(label, { exact: true });
+    await toolbar(1).waitFor();
+    const viewLink = page.locator('[data-pdf-page="1"] .pdf-page-links').getByRole('link', { name: 'Previous view', exact: true });
+    await viewLink.focus();
+    await viewLink.press('Enter');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await toolbar(1).isVisible(), 'PDF Previous view must not navigate out to Overview');
+    await page.getByRole('button', { name: 'Back to previous reading location', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Overview');
+    // A plain tab switch keeps the forward entry to Paper. An Original PDF
+    // link should leave that entry for the app's own Forward command.
+    await openWorkspaceView(page, 'Original');
+    await toolbar(1).waitFor();
+    const nextView = page.locator('[data-pdf-page="1"] .pdf-page-links').getByRole('link', { name: 'Next view', exact: true });
+    await nextView.focus();
+    await nextView.press('Enter');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('.tabs button.active').textContent(), 'Original');
+    await page.getByRole('button', { name: 'Forward in reading history', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.tabs button.active')?.textContent === 'Paper');
+    await toolbar(1).waitFor();
+    await openWorkspaceView(page, 'Original');
     await toolbar(1).waitFor();
     const lines = ['Calibration reference', 'Record the room temperature here.', 'and data appendix'];
     const hits = [];
