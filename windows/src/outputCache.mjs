@@ -3,7 +3,7 @@ import { reviewSavedReferenceCoverage } from './references.mjs';
 import { activeAIModel, aiCacheNamespace } from './aiSettings.mjs';
 import { analysisSourceText, restoreStructuredTranslations, usesSharedMarkdown, withSharedMarkdownTranslation } from './academicMarkdown.mjs';
 import { migrateOutputLanguages, normalizeOutputLanguage } from './outputLanguages.mjs';
-import { snapshotPaperSettings } from './paperSettings.mjs';
+import { snapshotPaperSettings as outputSettings } from './paperSettings.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sourceOf = block => [block.id, block.text, block.sourceMarkdown || ''];
@@ -14,13 +14,6 @@ const variantFor = (variants, mode, key) => variants?.[scoped(mode, key)] ??
   (mode === 'pdf' ? variants?.[scoped('text', key)] : undefined);
 const isSummary = item => item.scope === 'summarySource' || item.scope === 'summaryTarget';
 const isConnected = item => item.scope === 'fullTranslation';
-// Never capture the whole settings object for a source or Undo entry. Ollama
-// rejects URLs with credentials, query parameters or fragments at request time.
-function outputSettings(settings) {
-  const saved = snapshotPaperSettings(settings);
-  if (/[@?#]/.test(saved.ollamaBaseURL || '')) delete saved.ollamaBaseURL;
-  return saved;
-}
 const direction = settings => [aiCacheNamespace(settings), activeAIModel(settings, 'translation'), settings.sourceLanguage, settings.targetLanguage];
 export const translationKey = settings => JSON.stringify([...direction(settings), settings.maxParagraphChars]);
 export const connectedKey = settings => JSON.stringify(direction(settings));

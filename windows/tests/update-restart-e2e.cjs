@@ -68,6 +68,9 @@ async function run() {
     assert.equal(cached.cacheVersion, 1);
     assert.deepEqual(cached.release, identity);
     assert.equal(Number.isSafeInteger(cached.lastCheckAt), true);
+    await page.locator('#settings-section-updates [role="status"]').filter({ hasText: `Windows ${nextVersion} is available.` }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Later', exact: true }).click();
     await page.locator('.update-banner').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();

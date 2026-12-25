@@ -3,6 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { localOllamaURL } = require('./ollama-endpoint.mjs');
 
 const exec = promisify(execFile);
 
@@ -23,17 +24,6 @@ async function modelStorageSpace(configured = process.env.OLLAMA_MODELS, home = 
       folder = parent;
     }
   }
-}
-
-function localOllamaURL(value, endpoint) {
-  const url = new URL(value || 'http://localhost:11434');
-  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.hostname.endsWith('.localhost');
-  if (!['http:', 'https:'].includes(url.protocol) || !localHost || url.username || url.password || url.search || url.hash) {
-    throw new Error('PaperBridge only connects to a local Ollama HTTP or HTTPS server.');
-  }
-  if (endpoint !== '/' && !/^api\/[a-z]+$/.test(endpoint)) throw new Error('Invalid local Ollama API path.');
-  url.pathname = url.pathname.replace(/\/+$/, '') + '/' + (endpoint === '/' ? '' : endpoint);
-  return url;
 }
 
 function executableIn(directory, name) {

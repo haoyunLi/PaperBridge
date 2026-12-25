@@ -240,8 +240,30 @@ async function run() {
     assert.equal(hasNote(idA, 'Pending note before opening Beta.'), true);
     await expectPreloadNote(idB, 'Pending note before opening Beta.');
 
+    stage('Ctrl+Enter stays in the focused draft while another paper has an available primary task');
+    await waitFor(() => evaluateMain(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('command:primaryTask')?.enabled),
+      'the paper behind the paste controls has a native Ctrl+Enter command');
+    await input().fill(textA);
+    await clear().click();
+    const confirmation = paste().getByRole('group', { name: 'Clear all pasted text?' });
+    await confirmation.getByRole('button', { name: 'Cancel', exact: true }).focus();
+    await page.keyboard.press('Control+Enter');
+    await frames();
+    assert.equal(await confirmation.isVisible(), true, 'Ctrl+Enter must not confirm or dismiss the clear prompt');
+    assert.equal(await page.getByRole('dialog').count(), 0, 'No model setup may open behind the clear prompt');
+    assert.equal(await currentId(), idB);
+    assert.equal(await input().inputValue(), textA);
+    assert.equal(generationRequests, 0);
+    await page.keyboard.press('Escape');
+    await confirmation.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Tab');
+    assert.equal(await load().evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Control+Enter');
+    await ready(idA);
+    assert.equal(await input().inputValue(), '');
+    assert.equal(generationRequests, 0);
+
     stage('same text restores its saved tab, latest note and repaired source');
-    await input().fill(textA); await loadPastedText(page);
     assert.equal(await currentTab(), 'Reader', 'same text keeps its saved reading tab');
     await selectAlpha(); assert.equal(await note().inputValue(), 'Pending note before opening Beta.');
     await page.locator('#block-2').getByRole('button', { name: 'Paragraph actions', exact: true }).click();

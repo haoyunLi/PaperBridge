@@ -7,6 +7,7 @@ import { ReadingAppearanceControls } from './ReadingAppearance.jsx';
 import { describeAdapter } from './hardwareDisplay.mjs';
 import { aiServiceStatus } from './aiSettings.mjs';
 import { isMineruReady } from '../electron/mineru-readiness.mjs';
+import { savedOllamaEndpoint } from '../electron/ollama-endpoint.mjs';
 import { savedStyleGuide } from '../electron/translation-style.mjs';
 import { countCharacters } from './sectionHeadings.mjs';
 import { PARSER_CHECK_DELAY } from './paperSettings.mjs';
@@ -31,7 +32,7 @@ function Group({ title, children }) {
   return <section className="settings-section"><h3>{title}</h3>{children}</section>;
 }
 
-export default function SettingsPanel({ settings, onSettings, languages, busy, onOnboarding, onOpenSetup, onClearData, archiveCleanup, onRetryArchiveCleanup, taskSetup, initialSection = 'setup',
+export default function SettingsPanel({ settings, updatePageRequest, onSettings, languages, busy, onOnboarding, onOpenSetup, onClearData, archiveCleanup, onRetryArchiveCleanup, taskSetup, initialSection = 'setup',
   modelTools, openAITools, hardwareTools, updates }) {
   const [section, setSection] = useState(taskSetup ? 'models' : initialSection);
   const [memoryCheck, setMemoryCheck] = useState(0);
@@ -53,6 +54,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
   lockedRef.current = locked;
   const pdfOnly = settings.pdfExtractionMode === 'pdfOnly';
   const openAI = settings.aiProvider === 'openai';
+  const invalidAddress = !savedOllamaEndpoint(settings.ollamaBaseURL);
   const providerLabel = openAI ? aiServiceStatus(settings.aiProvider, openAITools.consent).label : 'Local Ollama';
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -88,6 +90,13 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
     setSection(value);
     document.querySelector('.settings-content')?.scrollTo({ top: 0 });
   }
+  useEffect(() => {
+    if (!updatePageRequest) return;
+    chooseSection('updates');
+    const frame = requestAnimationFrame(() => document.getElementById('settings-tab-updates')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [updatePageRequest]);
+
   function navigateTabs(event, index) {
     let next = index;
     if (event.key === 'ArrowRight') next = (index + 1) % sections.length;
@@ -120,6 +129,7 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
       {section === 'setup' && <>
         <Group title="Set up local AI"><p>Detect this PC's local tools, install the components you choose, or follow the Getting Started guide.</p>
           <div className="row"><button className="button outline" disabled={busy} onClick={onOnboarding}>Getting Started guide</button><button className="button blue" disabled={locked} onClick={onOpenSetup}><Download size={16} />Detect and install local AI</button></div>
+          <p><a href="https://ollama.com/download/windows" target="_blank" rel="noreferrer">Download Ollama for Windows</a></p>
           {ollamaError && <p className="settings-error">{ollamaError} Start Ollama or use local AI setup before downloading.</p>}
         </Group>
         <SettingsModels settings={settings} models={models} hardware={hardware} busy={locked || ollamaStatus !== 'ready'} pullProgress={progress} onUse={onUse} onDownload={onRecommendation} />
@@ -146,7 +156,13 @@ export default function SettingsPanel({ settings, onSettings, languages, busy, o
         <Group title="AI provider"><label>AI provider<select value={settings.aiProvider || 'ollama'} disabled={locked} onChange={event => onSettings({ aiProvider: event.target.value })}><option value="ollama">Ollama (Local)</option><option value="openai">OpenAI (Online)</option></select></label><p>Ollama is the default. OpenAI requires your own API key, explicit task models, and permission for each session. PaperBridge never switches providers automatically.</p></Group>
         {settings.aiProvider === 'openai' ? <OpenAISettings settings={settings} onSettings={onSettings} locked={locked} tools={openAITools} /> : <>
         <Group title="Ollama"><fieldset disabled={locked}>
-          <label>Ollama URL<input value={settings.ollamaBaseURL} onChange={event => onSettings({ ollamaBaseURL: event.target.value })} /></label>
+          <label>Ollama URL<input autoComplete="off" spellCheck={false} value={settings.ollamaBaseURL}
+            aria-invalid={invalidAddress} aria-describedby={invalidAddress ? 'ollama-address-help' : undefined}
+            onChange={event => onSettings({ ollamaBaseURL: event.target.value })} /></label>
+          {invalidAddress && <>
+            <p className="settings-error" id="ollama-address-help">Enter a local HTTP or HTTPS address without credentials, a query or a fragment. Invalid addresses are not saved.</p>
+            <button type="button" className="button outline" onClick={() => onSettings({ ollamaBaseURL: 'http://localhost:11434' })}>Use default Ollama address</button>
+          </>}
           <div className="settings-status-row">
             <p role="status" aria-label="Ollama connection">{ollamaStatus === 'unchecked' ? 'Checking Ollama…' : service.label}</p>
             <button className="button outline" disabled={refreshingModels} aria-busy={refreshingModels} onClick={onRefresh}><RefreshCw size={15} />Refresh models</button>

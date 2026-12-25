@@ -355,8 +355,13 @@ test('structured Markdown editions preserve the source, unfinished passages, and
   assert.match(docs.translated, /A paragraph awaiting translation\.\n\nA paragraph awaiting retry\.\n\n!\[Figure\]\(images\/plot\.png\)$/);
   assert.doesNotMatch(docs.translated, /Stale output|Wrong figure|Untranslated block/);
   assert.match(docs.bilingual, /^# Study\n\n# Étude[\s\S]*> \*\*French translation\*\*\n>\n> Une phrase\.\n>\n> Une autre phrase\./);
-  assert.equal(docs.full, docs.translated);
-  assert.equal(markdownDocuments(paper, 'French', 'full')[0].content, 'An older saved draft');
+  assert.equal(docs.full, 'An older saved draft');
+  assert.equal(markdownDocuments(paper, 'French', 'full')[0].content, docs.full);
+  const shared = markdownDocuments({ ...paper, connectedShared: true }, 'French');
+  const failure = '> [Connected translation failed for paragraph 4] Model timed out\n>\n> Original text retained below.\n\n';
+  assert.equal(shared.find(document => document.kind === 'full').content,
+    '> 1 connected-translation paragraph(s) failed and were marked inline below.\n\n' +
+      docs.translated.replace('A paragraph awaiting retry.', failure + 'A paragraph awaiting retry.'));
   assert.match(docs.analysis, /\[Translation failed\] Model timed out/);
 });
 

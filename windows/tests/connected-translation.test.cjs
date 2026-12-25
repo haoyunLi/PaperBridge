@@ -230,3 +230,18 @@ test('connected batch status survives model switches and excludes stale or legac
   assert.deepEqual(pendingConnectedBatches({ ...restored, connectedStale: true }), []);
   assert.deepEqual(pendingConnectedBatches({ ...restored, connectedBatchVersion: null }), []);
 });
+
+test('inline failure notices are scoped to exact saved batch positions, even for duplicate originals', async () => {
+  const { connectedDraftMarkers, connectedBatchVersion } = await import('../src/connectedTranslation.mjs');
+  const passage = '🧪 Identical title.';
+  const batch = { kind: 'translation', source: passage, output: passage };
+  const paper = { connectedBatchVersion, connectedTranslation: passage + '\n\n' + passage,
+    connectedBlocks: [{ ...batch, status: 'ok' }, { ...batch, status: 'failed' }] };
+  assert.deepEqual(connectedDraftMarkers(paper), [
+    { number: 2, status: 'failed', offset: passage.length + 2, end: paper.connectedTranslation.length }
+  ]);
+  for (const changed of [
+    { connectedStale: true }, { connectedTranslation: passage }, { connectedTranslation: passage + '  ' + passage },
+    { connectedBlocks: [paper.connectedBlocks[0], { ...paper.connectedBlocks[1], source: 'Different original' }] }
+  ]) assert.deepEqual(connectedDraftMarkers({ ...paper, ...changed }), []);
+});

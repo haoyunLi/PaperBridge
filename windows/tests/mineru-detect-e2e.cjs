@@ -197,9 +197,14 @@ async function run() {
     });
     await page.getByRole('button', { name: 'Use Auto-Detect', exact: true }).click();
     await waitFor(() => app.evaluate(() => Boolean(global.__mineruDetectPending)), 'second delayed discovery request');
+    const canSummarize = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('command:generateSummary').enabled);
+    assert.equal(await canSummarize(), false, 'Settings must prevent document commands while detection runs');
+    await page.keyboard.press('Control+Enter');
+    assert.equal(await app.evaluate(() => Boolean(global.__summaryPending)), false);
+    await closeSettings(page);
+    await waitFor(canSummarize, 'Generate Summary available again after closing Settings');
     await app.evaluate(({ Menu, BrowserWindow }) => {
       const item = Menu.getApplicationMenu().getMenuItemById('command:generateSummary');
-      if (!item?.enabled) throw new Error('Generate Summary menu was unavailable during Settings detection');
       item.click(null, BrowserWindow.getAllWindows()[0]);
     });
     await waitFor(() => app.evaluate(() => Boolean(global.__summaryPending)), 'delayed summary task');
@@ -209,7 +214,11 @@ async function run() {
         version: 'MinerU 3.4.5', source: 'managed', runtime: { checked: true, cuda: false }, reason: '' });
       global.__mineruDetectPending = null;
     }, { detected });
-    await page.getByRole('alert').getByText('Another task started during detection.', { exact: false }).waitFor();
+    // A late response belongs to the dismissed page and must never affect the
+    // next Settings session or interrupt the summary that started after dismissal.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Parsing', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: 'Use Auto-Detect', exact: true }).isDisabled(), true);
     assert.equal(await page.getByLabel('MinerU executable').inputValue(), badB);
     assert.equal(await page.locator('.task-progress').isVisible(), true, 'late detection must not cancel the new summary task');
     assert.equal(paperFile(paperBId).taskSettings.mineruExecutable, badB);

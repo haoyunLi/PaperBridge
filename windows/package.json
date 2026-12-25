@@ -1,6 +1,6 @@
 {
   "name": "paperbridge-windows",
-  "version": "0.2.168",
+  "version": "0.2.169",
   "private": true,
   "description": "Local academic paper reader for Windows",
   "main": "electron/main.cjs",
@@ -139,6 +139,7 @@
       "src/references.mjs",
       "src/sectionHeadings.mjs",
       "src/prompts.mjs",
+      "src/pdfAnchors.mjs",
       "src/outputLanguages.mjs",
       "!node_modules/@napi-rs/canvas/**",
       "!node_modules/@napi-rs/canvas-*/**",

@@ -145,10 +145,10 @@ async function run() {
     await translation.waitFor();
     const forward = [{ source: 'Self-attention', translation: '自注意机制' }, { source: 'attention', translation: '注意力' }];
     assert.deepEqual(dictionary(prompts[0]), forward);
-    const translateAgain = async () => {
+    const translateAgain = async (regenerate = false) => {
       await page.locator('#block-1').getByRole('button', { name: 'Paragraph actions', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
-      await page.locator('.reader-list').getByText(/Translation pass finished/).waitFor();
+      await page.getByRole('menuitem', { name: regenerate ? 'Generate New Translation' : 'Translate This Paragraph', exact: true }).click();
+      await page.locator('.reader-list').getByText(regenerate ? /Translation pass finished/ : /already has a saved translation/).waitFor();
     };
     await translateAgain();
     assert.equal(prompts.length, 1, 'the same successful paragraph should reuse the prior model result');
@@ -205,7 +205,7 @@ async function run() {
     await page.keyboard.press('Escape');
     await openWorkspaceView(page, 'Reader');
     const beforeGlossaryChange = prompts.length;
-    await translateAgain();
+    await translateAgain(true);
     assert.equal(prompts.length, beforeGlossaryChange + 1, 'removing a matching entry must use the new dictionary');
     assert.deepEqual(dictionary(prompts.at(-1)), [{ source: 'attention', translation: '注意力' }]);
     await translateAgain();

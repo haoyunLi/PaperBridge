@@ -11,7 +11,7 @@
 | 粘贴正文 | Ctrl+Shift+V 聚焦侧栏，Ctrl+Enter 打开，Esc 或取消保留未提交内容。清空需确认。仅成功打开且未再修改的草稿会清空 | [草稿与保存失败](tests/paste-text-e2e.cjs) |
 | 查找资料 | Ctrl+Shift+L 按标题、标签和进度筛选。只有一个结果时按 Enter 打开，当前论文保留阅读和搜索位置 | [资料库](tests/library-edit-return-e2e.cjs) |
 | 改本地标题与标签 | 新粘贴内容以首段起名。名称在标题栏和资料库一致，原文件名仍用于文档信息、导出和模型请求 | [本地元数据](tests/library.test.cjs) |
-| 导入中取消 | 显示目标文件与阶段，禁用旧选区的查词和笔记命令。取消保留原论文和笔记 | [导入](tests/import-progress-e2e.cjs) · [并发](tests/task-isolation-e2e.cjs) |
+| 导入中取消 | 显示目标文件与阶段，禁用旧论文的查找、概览、查词、高亮和撤销命令。Esc 不会清除旧选区，取消保留原论文和笔记 | [导入](tests/import-progress-e2e.cjs) · [并发](tests/task-isolation-e2e.cjs) |
 | 阅读导图 | 补充中文标题及短句，兼容旧文档中带句点的标题，不重写引文和偏移 | [正文处理](tests/text.test.cjs) |
 | 在两种语言中找段落 | Ctrl+F 搜索，Ctrl+G、Ctrl+Shift+G 或 Enter 切换。显示当前结果和段落数，重复段落分开计数，仅搜原文和完成的译文 | [搜索](tests/reader-search-matches-e2e.cjs) |
 | 查看结果附近的段落 | 隐藏一侧命中时临时显示双语。Show in Context 回到全文，Ctrl+[ 返回对应结果，Ctrl+] 前进 | [阅读历史](tests/reading-history-e2e.cjs) |
@@ -20,6 +20,14 @@
 | 快速查词与术语 | 浮窗上下移动，切换解释语言，分别复制选区、译文和解释。换解释语言保留译文，术语变更保留解释，移除术语需确认 | [查词](tests/reader-review-e2e.cjs) · [术语](tests/terminology-e2e.cjs) |
 | 并行查词 | 按选中位置截取上下文，单独取消查词不会停止整篇翻译。云端失败不会自动触发一次额外收费的查词 | [本机实测](tests/live-parallel-lookup.cjs) · [受控云端响应](tests/openai-settings-e2e.cjs) |
 | 预览长文、切换文档 | 长文滚动复用定位信息，避免旧图片解码完成后抢走新位置。重开时区分重复段落和重复选词 | [1,000 段预览](tests/markdown-interaction-e2e.cjs) |
+
+## 快捷键与更新
+
+| 用户操作 | Windows 行为 | 检查入口 |
+| --- | --- | --- |
+| 手动检查 Windows 更新 | 帮助菜单打开设置中的 Updates，显示检查进度、结果或错误。已在其他设置页时也能切换。自动检查不打开设置 | [原生菜单](tests/menu-ui-e2e.cjs) · [更新与重启](tests/update-restart-e2e.cjs) |
+| 在弹窗里用快捷键 | 资料库、术语、设置和编辑器打开时，Ctrl+Enter 不会对后面的文章发起推理。在粘贴区按 Ctrl+Enter 只能导入当前草稿，清空确认期间不提交 | [粘贴草稿](tests/paste-text-e2e.cjs) |
+| 局部查询与笔记 | 在查词时添加或移除高亮保留选区。检查器标题栏可直接聚焦当前选区的笔记。长句按实际命中位置截取上下文 | [检查器](tests/reader-review-e2e.cjs) · [解释范围](tests/selection-explanation-context.test.cjs) |
 
 ## 翻译与恢复
 
@@ -32,6 +40,14 @@
 | 换语言或模型后撤销段落编辑 | 按原模型恢复译文、摘要和全文，保留后来新增的批注。旧输出无法保存时保留编辑和撤销入口 | [段落编辑](tests/paragraph-editor-e2e.cjs) |
 | 保存失败、异常退出、备份损坏 | 相同内容重复保存不覆盖上一份不同的备份。另存最近论文的恢复快照 last-workspace.json，按文档 ID 和版本检查。备份锁定时报告失败 | [存储](tests/storage.test.cjs) · [资料库恢复](tests/library-recovery.test.cjs) |
 | 清除本地数据 | 一并清除最近论文恢复快照。默认保留归档 PDF 副本，可勾选删除。清理中断后保护新导入的文件和原始文件 | [清理中断](tests/archive-cleanup-e2e.cjs) |
+
+## 已保存的结果
+
+- 在有译文的段落上选择 Translate This Paragraph 会显示已保存的译文。Generate New Translation 才重新生成。替换失败时保留原译文，普通全文重新生成中途失败或取消也保留完整旧稿。详见[逐段回归](tests/reader-actions-e2e.cjs)和[全文回归](tests/connected-translation-e2e.cjs)。
+- 首次翻译没有旧稿时，普通全文按批次保存。失败和待处理的原文在预览中分开标明。标记不写入文章内容，避免改变笔记或高亮的偏移。
+- OpenAI 重新生成已完成的摘要、整篇译文或单段译文前会提醒可能产生额外费用。首次翻译部分失败后，同次运行中重试相同请求会复用仍在缓存中的成功分片。[模拟请求测试](tests/openai-settings-e2e.cjs)验证请求次数和取消行为。
+- 整包与单独导出使用同一份独立译稿及其语言。仅明确共享 Reader 结果的旧稿按 Reader 生成。[旧稿导出测试](tests/legacy-output-language-e2e.cjs)覆盖语言未知和混合语言。
+- 只接受本机 Ollama 地址。含用户名密码、查询参数或片段的地址不会保存，用户可以在 Models 页恢复默认地址。旧设置和首次访问的论文快照、备份按文件清理相关配置，正文、译稿与笔记保留。[存储测试](tests/workspace-privacy.test.cjs)涵盖旧数据迁移。
 
 ## 验证边界
 

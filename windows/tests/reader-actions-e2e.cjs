@@ -342,6 +342,9 @@ async function run() {
     stage('completed paragraph retranslation and unfinished range');
     const beforeRetry = requests.length;
     await bodyAction(1, 'Translate This Paragraph');
+    await page.getByText('Paragraph 1 already has a saved translation.', { exact: true }).waitFor();
+    assert.equal(requests.length, beforeRetry, 'Reopening an existing result after launch must not submit it again');
+    await bodyAction(1, 'Generate New Translation');
     await waitFor(() => readPaper().blocks[0].translation.startsWith('新的段落译文'), 'completed paragraph retranslation saved');
     assert.equal(requests.length, beforeRetry + 1);
     const successful = readPaper().blocks[0].translation;
@@ -375,15 +378,15 @@ async function run() {
     stage('failed retry and recovery');
     mode = 'failure';
     await bodyAction(1, 'Generate New Translation');
-    await waitFor(() => readPaper().blocks[0].status === 'failed', 'failed explicit retry persisted');
+    await page.locator('.notice.error').filter({ hasText: 'The saved translation is unchanged.' }).waitFor();
+    assert.equal(readPaper().blocks[0].status, 'ok');
     assert.equal(readPaper().blocks[0].translation, successful, 'failed retry keeps the old saved translation');
-    const failedRetry = block(1).getByRole('button', { name: 'Retry this paragraph', exact: true });
-    // Persisted failure and React's visible failed state can complete in either order.
-    await failedRetry.waitFor({ state: 'visible' });
-    assert.equal(await failedRetry.isVisible(), true);
+    assert.equal(await block(1).getByRole('button', { name: 'Retry this paragraph', exact: true }).count(), 0);
+    const failedRequestCount = requests.length;
     mode = 'success';
-    await failedRetry.click();
-    await waitFor(() => readPaper().blocks[0].status === 'ok', 'failed paragraph retry recovered');
+    await bodyAction(1, 'Generate New Translation');
+    await waitFor(() => readPaper().blocks[0].translation !== successful, 'new translation committed');
+    assert.equal(requests.length, failedRequestCount + 1, 'New Translation must not report a cached result as fresh');
 
     stage('paragraph edit, merge, reflow and undo');
     await bodyAction(1, 'Edit or Split...');

@@ -1,4 +1,4 @@
-const { revealSidebarSource } = require('./sidebar-controls.cjs');
+const { revealSidebarSource, openWorkspaceView, openPasteText, loadPastedText } = require('./sidebar-controls.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -127,6 +127,17 @@ async function run() {
     assert.equal(await claims.nth(1).getByRole('button', { includeHidden: true }).count(), 0);
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeSummaryRequests.length), 1);
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 0, 'Invalid citations must not trigger a billable retry');
+    const regenerate = page.getByRole('button', { name: 'Regenerate', exact: true });
+    await regenerate.click();
+    const repeatSummary = page.getByRole('dialog', { name: 'Regenerate summary?', exact: true });
+    await repeatSummary.getByText(/additional charges/).waitFor();
+    await page.keyboard.press('Control+Enter');
+    await repeatSummary.getByRole('button', { name: 'Keep saved result' }).click();
+    assert.equal(await app.evaluate(() => globalThis.__paperBridgeSummaryRequests.length), 1);
+    await regenerate.click();
+    await repeatSummary.getByRole('button', { name: 'Regenerate with OpenAI' }).click();
+    await waitFor(() => app.evaluate(() => globalThis.__paperBridgeSummaryRequests.length === 2), 'explicit summary regeneration');
+    await waitFor(() => regenerate.isEnabled(), 'regenerated summary');
     await openModels();
     await page.getByRole('tab', { name: 'Reading', exact: true }).click();
     await page.getByLabel('Target language').selectOption('Simplified Chinese');
@@ -143,14 +154,19 @@ async function run() {
     assert.match(requests[0].system, /Use concise academic Chinese/);
 
     const repeatBlock = page.locator('#block-4');
-    const translateParagraph = async () => {
+    const translateParagraph = async (saved = false) => {
       await repeatBlock.getByRole('button', { name: 'Paragraph actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
-      await page.locator('.reader-list').getByText(/Translation pass finished/).waitFor();
+      await page.locator('.reader-list').getByText(saved ? /already has a saved translation/ : /Translation pass finished/).waitFor();
     };
     await translateParagraph();
     await repeatBlock.locator('.translation-text.done').filter({ hasText: '在线测试译文' }).waitFor();
-    await translateParagraph();
+    await translateParagraph(true);
+    await repeatBlock.getByRole('button', { name: 'Paragraph actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Generate New Translation', exact: true }).click();
+    const repeatParagraph = page.getByRole('dialog', { name: 'Regenerate paragraph?' });
+    await repeatParagraph.getByText(/this paragraph to OpenAI again/).waitFor();
+    await repeatParagraph.getByRole('button', { name: 'Keep saved result' }).click();
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 2, 'the same successful paragraph must not send a duplicate online request');
     const explainBlock = repeatBlock.getByRole('button', { name: 'Explain full paragraph', exact: true });
     const explanation = page.locator('.paragraph-explanation');
@@ -254,6 +270,52 @@ async function run() {
     await page.locator('.notice.error').filter({ hasText: 'OpenAI rate or usage limit was reached. Review usage and billing, then retry.' }).waitFor();
     await page.getByRole('button', { name: 'Resume Translation', exact: true }).waitFor();
     assert.equal(await app.evaluate(() => globalThis.__paperBridgeOpenAIRequests.length), 1, 'A global OpenAI failure must stop the remaining queue');
+
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.fullRequests = 0;
+      ipcMain.removeHandler('openai:generate');
+      ipcMain.handle('openai:generate', () => { globalThis.fullRequests++; return '已保存的完整译文'; });
+    });
+    await openWorkspaceView(page, 'Full Translation');
+    await page.getByRole('button', { name: 'Translate full paper', exact: true }).click();
+    await regenerate.waitFor();
+    const fullRequests = await app.evaluate(() => globalThis.fullRequests);
+    assert.ok(fullRequests > 0);
+    await regenerate.click();
+    const repeatTranslation = page.getByRole('dialog', { name: 'Regenerate full translation?' });
+    await repeatTranslation.getByText(/additional charges/).waitFor();
+    await page.keyboard.press('Escape');
+    await repeatTranslation.waitFor({ state: 'hidden' });
+    assert.equal(await app.evaluate(() => globalThis.fullRequests), fullRequests);
+    await openWorkspaceView(page, 'Reader');
+
+    // Failure in one chunk must not charge for the completed first chunk again.
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.chunkPrompts = [];
+      ipcMain.removeHandler('openai:generate');
+      ipcMain.handle('openai:generate', (_event, payload) => {
+        globalThis.chunkPrompts.push(payload.prompt);
+        if (globalThis.chunkPrompts.length === 2) throw new Error('Interrupted excerpt.');
+        return globalThis.chunkPrompts.length === 1 ? '第一小段' : '第二小段';
+      });
+    });
+    const draft = await openPasteText(page);
+    const first = 'The first instrument was calibrated with ' + 'careful measurements '.repeat(52).trim() + '.';
+    const second = 'The second observation also required ' + 'independent measurements '.repeat(45).trim() + '.';
+    await draft.fill('Methods\n\n' + first + ' ' + second);
+    await loadPastedText(page, { view: 'Reader' });
+    const longBlock = page.locator('.reader-list [data-block-status]').filter({ hasText: 'The first instrument' });
+    await longBlock.getByRole('button', { name: 'Paragraph actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Translate This Paragraph', exact: true }).click();
+    await longBlock.getByRole('button', { name: 'Retry this paragraph', exact: true }).click();
+    await longBlock.getByText('第一小段 第二小段', { exact: true }).waitFor();
+    const chunks = await app.evaluate(() => globalThis.chunkPrompts);
+    assert.equal(chunks.length, 3);
+    assert.match(chunks[0], /The first instrument/);
+    assert.match(chunks[1], /The second observation/);
+    assert.equal(chunks[1], chunks[2], 'Only the interrupted chunk is retried');
+    await page.locator('.library-row').getByText(/Welcome to PaperBridge/).first().click();
+    await firstBlock.getByText('在线测试译文', { exact: true }).waitFor();
 
     await openModels();
     await page.getByLabel('AI provider').selectOption('ollama');

@@ -214,6 +214,8 @@ async function run() {
     await selectText(page, '#block-2 .translation-text', '原位机制');
     const lookupPanel = page.locator('.inspector');
     const lookupButton = name => lookupPanel.getByRole('button', { name, exact: true });
+    assert.equal(await lookupButton('Translate').getAttribute('title'), 'Translate only the selected text into English');
+    assert.equal(await lookupButton('Explain').getAttribute('title'), 'Explain the selection in French');
     await lookupButton('Translate').click();
     const translationText = lookupPanel.locator('.inspector-result.translate p');
     const explanationText = lookupPanel.locator('.inspector-result.explain p');
@@ -223,6 +225,7 @@ async function run() {
     const lookupLanguage = lookupPanel.locator('.lookup-language');
     const previousCalls = requests.length;
     await lookupLanguage.selectOption('Italian');
+    assert.equal(await lookupButton('Explain').getAttribute('title'), 'Explain the selection in Italian');
     assert.equal(await explanationText.count(), 0);
     assert.equal(await translationText.innerText(), 'in situ mechanism');
     await lookupButton('Translate').click();
@@ -431,6 +434,10 @@ async function run() {
     await page.getByRole('button', { name: /Close inspector drawer|Hide inspector/ }).click();
     await selectText(page, '#block-8 .source-text', 'Queue closing paragraph', '.quick-selection-head strong');
     const quick = page.getByRole('dialog', { name: 'Quick selection' });
+    assert.equal(await quick.getByRole('button', { name: 'Translate', exact: true }).getAttribute('title'),
+      'Translate only the selected text into Simplified Chinese');
+    assert.equal(await quick.getByRole('button', { name: 'Explain', exact: true }).getAttribute('title'),
+      'Explain the selection in ' + await quick.locator('.lookup-language').inputValue());
     await quick.getByRole('button', { name: 'Move lookup to the top' }).click();
     assert.ok((await quick.boundingBox()).y < 24);
     await quick.getByRole('button', { name: 'Move lookup to the bottom' }).click();
@@ -438,6 +445,16 @@ async function run() {
     const quickExplain = quick.getByRole('button', { name: 'Explain', exact: true });
     await quickExplain.click({ timeout: 5000 });
     await waitFor(() => closingLookups[2], 'lookup from the floating selection panel');
+    const color = quick.getByRole('button', { name: 'Cobalt highlight', exact: true });
+    await color.click({ timeout: 5000 });
+    assert.equal(await color.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), 'Queue closing paragraph',
+      'Rendering a local highlight must preserve the selected text while lookup is pending');
+    await quick.getByRole('button', { name: 'Remove Highlight', exact: true }).click({ timeout: 5000 });
+    assert.equal(await color.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), 'Queue closing paragraph',
+      'Removing a local highlight must preserve the selected text while lookup is pending');
+    assert.ok(!closingLookups[2].aborted && !queueRequests[3].aborted, 'Highlight changes must not cancel either task');
     await quick.getByRole('button', { name: 'Cancel lookup', exact: true }).click({ timeout: 5000 });
     await waitFor(() => closingLookups[2].aborted, 'cancel floating lookup only');
     assert.ok(!queueRequests[3].aborted);
@@ -453,6 +470,14 @@ async function run() {
     assert.equal(savedQueue()[5].status, 'pending');
     await page.keyboard.press('Control+Shift+n');
     await waitFor(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Note for selected passage'), 'focus selection note');
+    const editNote = inspector.getByRole('button', { name: 'Edit selection note', exact: true });
+    assert.equal(await editNote.getAttribute('aria-keyshortcuts'), 'Control+Shift+N');
+    await editNote.click({ timeout: 5000 });
+    assert.equal(await inspector.locator('textarea').evaluate(editor => {
+      const box = editor.getBoundingClientRect();
+      const panel = editor.closest('.inspector').getBoundingClientRect();
+      return document.activeElement === editor && box.bottom > panel.top && box.top < panel.bottom;
+    }), true, 'The inspector header focuses the current note and scrolls it into view');
     await page.keyboard.press('Control+Shift+i');
     await inspector.waitFor({ state: 'hidden', timeout: 5000 });
     await page.waitForTimeout(185);

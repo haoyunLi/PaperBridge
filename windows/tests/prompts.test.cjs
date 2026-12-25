@@ -213,7 +213,27 @@ test('selected terms use their exact word boundaries and their own sentence', as
   assert.equal(sentenceAt('Bank.', 'Bank', 0), '');
   assert.equal(sentenceAt('電流。实验中的电流保持稳定。', '电流', 7), '实验中的_____保持稳定。');
   assert.equal(sentenceAt('A bank protects the river bank.', 'bank', 26), 'A bank protects the river _____.');
-  assert.equal(sentenceAt('A bank ' + 'b'.repeat(700), 'bank', 2), '');
+  assert.equal(sentenceAt('A bank ' + 'b'.repeat(700), 'bank', 2).length, 600);
+});
+
+test('long sentences keep the selected occurrence in a bounded, Unicode-safe translation prompt', async () => {
+  const { selectionContext, selectedTermContext, termTranslationPrompt, strictSelectionTranslationPrompt,
+    isLikelyOverexpandedSelection } = await import('../src/prompts.mjs');
+  const source = 'A financial bank. ' + '中👩🏽‍🔬e\u0301'.repeat(450) + ' A river bank.';
+  const offset = source.lastIndexOf('bank');
+  const reference = selectionContext(source, 'bank', 600, { offset });
+  const term = selectedTermContext(source, 'bank', offset, 'English', reference);
+  assert.equal(term.sentence, reference);
+  assert.ok(term.bounded);
+  assert.ok(reference.length >= 600 && reference.length <= 610);
+  const prompt = termTranslationPrompt(term, 'English', 'Simplified Chinese');
+  assert.match(prompt, /river bank/);
+  assert.doesNotMatch(prompt, /financial|\uFFFD|[\uD800-\uDFFF]/u);
+  assert.match(prompt, /<<<PAPERBRIDGE_SELECTION_TRANSLATE_ONLY>>>\nbank\n<<<END_PAPERBRIDGE_SELECTION>>>/);
+  assert.ok(isLikelyOverexpandedSelection(reference, 'bank', true, reference));
+  assert.doesNotMatch(strictSelectionTranslationPrompt('bank', 'English', 'Simplified Chinese'), /river|financial/);
+  assert.equal(selectedTermContext(source, 'ban', offset, 'English', reference), null, 'part of a word stays strict');
+  assert.equal(selectedTermContext(source, 'bank', 0, 'English', reference), null, 'invalid selection offsets stay strict');
 });
 
 test('a selected term only keeps a percentage supplied by the term or its approved translation', async () => {

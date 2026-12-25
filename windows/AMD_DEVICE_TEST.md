@@ -1,5 +1,12 @@
 # Windows AMD 真机回归
 
+## 2026-12-25 · Windows 0.2.168 与 0.2.169
+
+- 从 [GitHub 0.2.168](https://github.com/haoyunLi/PaperBridge/releases/tag/windows-v0.2.168) 预发布页面分别下载 Setup 和 Portable，核对大小、版本、SHA-256、GitHub 资产摘要及构建来源证明。两者未签 Authenticode。双击路径下便携版约 213 毫秒显示解压提示、4.565 秒进入向导。再次启动能读取原进程中的文章及 PDF。
+- 0.2.169 本地候选包在 RX 7800 XT 上自动使用 DirectML，兼容模式选 CPU。两种模式均从无文本层样稿识别出 4 块内容，并保留 532 nm 数值。分别检验了独立全文翻译、复用 Reader 结果和重新打开。两轮任务不同，不用总时间推算 GPU 加速比。
+- 本地六段翻译与并行查词复测中，current 译为「电流」，译文保留 12.5%、14.8%、1.25 V 和 p = 0.08，未把不显著写成显著。关闭后重新打开检查已保存的结果。另一组 Markdown 样稿核对公式、代码、嵌套图链和自动链接。
+- 上述结果记录特定构建和样稿。更新清单及下载入口以 [GitHub Releases](https://github.com/haoyunLi/PaperBridge/releases) 为准。
+
 ## 2026-12-25 · Mac 1.11.0 与 Windows 0.2.167 候选包
 
 本机 RX 7800 XT，Windows x64。以下是本地构建的实测结果，公开下载另行验收。

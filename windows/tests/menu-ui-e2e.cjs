@@ -81,6 +81,61 @@ async function run() {
     await expectMenus({ summary: true, export: true, generateSummary: true, generateFullTranslation: true, primaryTask: true, undo: false, highlightSelection: false, focusReading: true, toggleSidebar: true });
 
     const button = name => page.getByRole('button', { name, exact: true });
+    const settingsDialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+    const updatesTab = settingsDialog.getByRole('tab', { name: 'Updates', exact: true });
+    const checkNow = settingsDialog.getByRole('button', { name: 'Check now', exact: true });
+    // Manual checks must surface progress and a result even with automatic checks turned off.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('updates:check');
+      globalThis.menuUpdateChecks = [];
+      ipcMain.handle('updates:check', (_event, automatic) => {
+        globalThis.menuUpdateChecks.push(automatic);
+        if (globalThis.menuUpdateChecks.length > 1) throw new Error('Windows release feed temporarily unavailable');
+        return new Promise(resolve => { globalThis.finishMenuUpdate = resolve; });
+      });
+    });
+    await clickMenu('checkUpdates');
+    await settingsDialog.getByText('Checking Windows releases…', { exact: true }).waitFor();
+    assert.equal(await updatesTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await checkNow.isDisabled(), true);
+    await expectMenus({ checkUpdates: false, primaryTask: false });
+    await waitFor(() => app.evaluate(() => typeof globalThis.finishMenuUpdate === 'function'), 'manual update check');
+    assert.deepEqual(await app.evaluate(() => globalThis.menuUpdateChecks), [false]);
+    await app.evaluate(() => globalThis.finishMenuUpdate({ status: 'current' }));
+    await settingsDialog.getByText('You have the latest published Windows version.', { exact: true }).waitFor();
+    assert.equal(await checkNow.isEnabled(), true);
+    await button('Close dialog').click();
+    await expectMenus({ checkUpdates: true, primaryTask: true });
+
+    // Native events may have been queued before a dialog disabled the corresponding menu items.
+    const sendQueued = commands => app.evaluate(({ BrowserWindow }, commands) => {
+      const contents = BrowserWindow.getAllWindows()[0].webContents;
+      for (const command of commands) contents.send('paperbridge:command', command);
+    }, commands);
+    for (const [command, name] of [['library', 'Paper Library'], ['glossary', 'Saved Terminology'], ['settings', 'Settings']]) {
+      await clickMenu(command);
+      const dialog = page.getByRole('dialog', { name, exact: true });
+      await dialog.waitFor();
+      await expectMenus({ primaryTask: false, summary: false, find: false, generateSummary: false, generateFullTranslation: false,
+        export: false, inspector: false, checkUpdates: command === 'settings' });
+      await page.keyboard.press('Control+Enter');
+      await page.keyboard.press('Control+1');
+      await page.keyboard.press('Control+f');
+      await sendQueued(['primaryTask', 'summary', 'find']);
+      if (command === 'settings') {
+        assert.equal(await dialog.getByRole('tab', { name: 'Local AI', exact: true }).getAttribute('aria-selected'), 'true');
+        await dialog.getByRole('tab', { name: 'Reading', exact: true }).click();
+        await clickMenu('checkUpdates');
+        await dialog.getByText(/Windows release feed temporarily unavailable/).waitFor();
+        assert.equal(await updatesTab.getAttribute('aria-selected'), 'true');
+        assert.equal(await checkNow.isEnabled(), true);
+        assert.deepEqual(await app.evaluate(() => globalThis.menuUpdateChecks), [false, false]);
+      }
+      await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
+      await expectMenus({ primaryTask: true, summary: true, find: true, export: true });
+      assert.equal(await page.locator('.paper-preview-block').first().isVisible(), true, name + ' preserves the Paper view');
+      assert.equal(generationRequests.length, 0, name + ' must not start a task behind the dialog');
+    }
     await more();
     await app.evaluate(({ dialog }) => {
       dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
@@ -90,6 +145,7 @@ async function run() {
     await more();
     await toolsDialog.getByRole('button', { name: 'Saved Terminology' }).click();
     await page.getByRole('dialog', { name: 'Saved Terminology' }).getByRole('button', { name: 'Close dialog' }).click();
+    await expectMenus({ focusReading: true, toggleSidebar: true });
     const sidebar = page.locator('.sidebar');
     const inspector = page.locator('.inspector');
     const expectPanels = async (sidebarVisible, inspectorVisible) => {
@@ -138,7 +194,13 @@ async function run() {
     await clickMenu('highlightSelection');
     await page.locator('#block-2 .source-text mark').waitFor();
     assert.equal(await page.locator('#block-2 .source-text mark').innerText(), 'This paper');
-    await expectMenus({ undo: true });
+    await expectMenus({ undo: true, undoAnnotation: true });
+    await clickMenu('library');
+    await expectMenus({ undo: false, undoAnnotation: false, highlightSelection: false, editSelectionNote: false });
+    await sendQueued(['undoAnnotation', 'undo']);
+    await page.getByRole('dialog', { name: 'Paper Library' }).getByRole('button', { name: 'Close dialog' }).click();
+    await expectMenus({ undo: true, undoAnnotation: true });
+    assert.equal(await page.locator('#block-2 .source-text mark').innerText(), 'This paper');
     await clickMenu('undo');
     await page.locator('#block-2 .source-text mark').waitFor({ state: 'detached' });
     await expectMenus({ undo: false });
@@ -217,7 +279,7 @@ async function run() {
     assert.equal((await inspector.boundingBox()).width, 288);
     await page.setViewportSize({ width: 1320, height: 820 });
 
-    // Only environment discovery is stubbed; menu state always comes from the live renderer.
+    // Stub environment discovery for onboarding. Menu state comes from the live renderer.
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('setup:status');
       ipcMain.handle('setup:status', () => ({ busy: false, hardware: { adapters: [], systemMemoryBytes: 16 * 1024 ** 3 },

@@ -89,6 +89,52 @@ export function pendingConnectedBatches(paper) {
   return (paper.connectedBlocks || []).filter(batch => batch.kind === 'translation' && batch.status !== 'ok');
 }
 
+// Derive display-only markers from exact saved batch boundaries. Never locate a
+// failure by searching the article for a quote, which may occur several times.
+export function connectedDraftMarkers(paper) {
+  if (!pendingConnectedBatches(paper).length || !paper.connectedTranslation) return [];
+  const markers = [];
+  let offset = 0, number = 0;
+  for (const batch of paper.connectedBlocks) {
+    if (typeof batch.output !== 'string' || !paper.connectedTranslation.startsWith(batch.output, offset)) return [];
+    if (batch.kind === 'translation') {
+      number++;
+      if ((batch.status === 'failed' || batch.status === 'pending') && batch.output && batch.output === batch.source) {
+        markers.push({ offset, end: offset + batch.output.length, number, status: batch.status });
+      }
+    }
+    offset += batch.output.length;
+    if (offset < paper.connectedTranslation.length && !paper.connectedTranslation.startsWith('\n\n', offset)) return [];
+    offset += 2;
+  }
+  return offset - 2 === paper.connectedTranslation.length ? markers : [];
+}
+
+// Add separate, non-selectable notices after Markdown sanitization. Inserting text
+// in the draft itself would shift highlights, notes and Show in Context offsets.
+export function rehypeDraftMarkers(markers) {
+  return tree => {
+    let index = 0;
+    const children = [];
+    for (const child of tree.children) {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (child.type === 'element' && start != null && end != null) {
+        while (index < markers.length && markers[index].offset < end) {
+          const marker = markers[index++];
+          if (marker.end <= start) continue;
+          const state = marker.status === 'failed' ? 'translation failed' : 'pending';
+          children.push({ type: 'element', tagName: 'div',
+            properties: { className: ['translation-batch-note', marker.status], dataSelectionIgnore: '', role: 'note' },
+            children: [{ type: 'text', value: `Batch ${marker.number} · ${state}. Original text follows.` }] });
+        }
+      }
+      children.push(child);
+    }
+    tree.children = children;
+  };
+}
+
 export function localConnectedRetry(batch, saved, provider) {
   if (provider !== 'ollama' || saved?.source !== batch.source || saved.status !== 'failed') return null;
   // Existing drafts store Ollama's generation error as a message.

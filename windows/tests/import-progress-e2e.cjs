@@ -46,6 +46,11 @@ async function run() {
     await page.getByLabel('PDF extraction mode').selectOption(mode);
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   };
+  const expectPreviousPaperMenus = enabled => waitFor(() => app.evaluate(({ Menu }, expected) => {
+    const menu = Menu.getApplicationMenu();
+    return ['summary', 'find', 'undo', 'undoAnnotation', 'highlightSelection', 'editSelectionNote']
+      .every(command => menu.getMenuItemById('command:' + command)?.enabled === expected);
+  }, enabled), 'previous paper menu actions enabled=' + enabled);
   const fallbackText = 'The selectable text survives a failed MinerU process.';
   const cancelledArchiveText = 'Cancel while the original page image is being prepared.';
   const structuredPdfText = 'The source page is the original first page.';
@@ -85,6 +90,20 @@ async function run() {
     await waitFor(() => fs.readdirSync(path.join(workspace, 'papers')).some(name => name.endsWith('.json')), 'original paper save');
     const paperFile = path.join(workspace, 'papers', fs.readdirSync(path.join(workspace, 'papers')).find(name => name.endsWith('.json')));
     await waitFor(() => JSON.parse(fs.readFileSync(paperFile, 'utf8')).blocks[0].bookmark === true, 'bookmark save');
+    // Start with a real selection and an undoable annotation so disabled commands are meaningful.
+    await page.locator('#block-2 .source-text').evaluate(source => {
+      const range = document.createRange();
+      range.setStart(source.firstChild, 0);
+      range.setEnd(source.firstChild, 'The original'.length);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      source.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await page.locator('.inspector blockquote').waitFor();
+    await page.keyboard.press('Control+Shift+h');
+    await page.locator('#block-2 .source-text mark').waitFor();
+    await waitFor(() => JSON.parse(fs.readFileSync(paperFile, 'utf8')).blocks[1].highlights?.length === 1, 'original highlight save');
+    await expectPreviousPaperMenus(true);
     await page.locator('#block-8').evaluate(el => el.scrollIntoView({ block: 'start' }));
     await waitFor(() => JSON.parse(fs.readFileSync(paperFile, 'utf8')).position?.block === 8, 'paper scroll position saved before import');
     const before = JSON.parse(fs.readFileSync(paperFile, 'utf8'));
@@ -115,6 +134,17 @@ async function run() {
     await page.locator('.import-progress-screen').waitFor();
     await page.getByRole('heading', { name: 'delayed-import.pdf', exact: true }).waitFor();
     await page.getByRole('main').getByText('Recognizing formulas · 2 of 5', { exact: true }).waitFor();
+    await expectPreviousPaperMenus(false);
+    await page.keyboard.press('Control+f');
+    await page.keyboard.press('Control+1');
+    await page.keyboard.press('Control+Shift+h');
+    // Escape must not clear the previous paper's selection while the progress view owns the workspace.
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.import-progress-screen').isVisible(), true);
+    await app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0].webContents;
+      for (const command of ['find', 'summary', 'highlightSelection', 'undoAnnotation', 'undo']) contents.send('paperbridge:command', command);
+    });
     const card = page.locator('.import-progress-card');
     await card.getByText('Cancel to return to ' + before.name + ' with your translations, notes, bookmarks, and reading position.', { exact: true }).waitFor();
     assert.equal(await card.getByRole('status').innerText(), 'Recognizing formulas · 2 of 5');
@@ -177,6 +207,8 @@ async function run() {
       return host?.getAttribute('aria-busy') === 'false' && block &&
         Math.abs(block.getBoundingClientRect().top - host.getBoundingClientRect().top - expected.offset) < 2;
     }, before.position.readerViewport);
+    await expectPreviousPaperMenus(true);
+    assert.equal(await page.locator('#block-2 .source-text mark').innerText(), 'The original');
     await page.locator('.title-wrap h1').getByText('Abstract', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Show Document Sidebar', exact: true }).click();
     await sidebar.waitFor({ state: 'visible' });

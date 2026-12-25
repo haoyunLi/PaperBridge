@@ -320,6 +320,11 @@ async function run() {
       assert.equal(release.tag, `windows-v${toVersion}`);
       assert.equal(release.installerName, path.basename(source));
       record('Previous installed version showed the published update banner', { release });
+      // Older builds only show the banner. Newer builds also open the Updates page.
+      if (await page.locator('#settings-section-updates').isVisible()) {
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      }
     }
     await revealSidebarSource(page);
     await page.getByRole('button', { name: 'Try a Practice Paper' }).first().click();

@@ -3,6 +3,7 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { trimLibraryText } = require('./library-metadata.mjs');
 const { savedStyleGuide } = require('./translation-style.mjs');
+const { safeStoredSettings, safeStoredPaper } = require('./workspace-privacy.mjs');
 const readingAppearanceDefaults = require('./reading-appearance.json');
 const { normalizeReadingAppearance } = require('./reading-appearance.mjs');
 const { clearWorkspaceFiles, recoverWorkspaceFiles } = require('./workspace-clear.cjs');
@@ -126,12 +127,17 @@ function replaceText(file, text, captureRevision = false) {
   }
 }
 
-function writeJson(file, value, { validBackup } = {}) {
+function previousText(previous, sanitize) {
+  const safe = sanitize ? sanitize(previous.value) : previous.value;
+  return safe === previous.value ? previous.text : JSON.stringify(safe, null, 2);
+}
+
+function writeJson(file, value, { validBackup, sanitizeBackup } = {}) {
   const text = JSON.stringify(value, null, 2);
   const previous = readPrimaryForSave(file, validBackup);
   if (previous?.text === text) return;
   // Only malformed data may be skipped. A failed backup write must leave a good primary intact.
-  if (previous) replaceText(`${file}.backup`, previous.text);
+  if (previous) replaceText(`${file}.backup`, previousText(previous, sanitizeBackup));
   replaceText(file, text);
 }
 
@@ -143,7 +149,7 @@ function savePaperBody(file, paper) {
   const saved = { ...paper, updatedAt: new Date().toISOString() };
   const text = JSON.stringify(saved, null, 2);
   if (previous && isDeepStrictEqual(content(previous.value), content(JSON.parse(text)))) return previous;
-  if (previous) replaceText(`${file}.backup`, previous.text);
+  if (previous) replaceText(`${file}.backup`, previousText(previous, safeStoredPaper));
   const revision = replaceText(file, text, true);
   return { value: saved, text, revision, changed: true };
 }
@@ -171,7 +177,7 @@ function readPaperRecord(file, id, { entry, recentFile, indexed = false }) {
       fd = fs.openSync(candidate, 'r');
       // Only the primary file can use the library's cached file revision.
       const revision = candidate === file ? fileRevision(fd) : null;
-      if (indexed && revision && revision === entry?.paperRevision) return { revision };
+      if (indexed && revision && revision === entry?.paperRevision) return { revision, safeToCopy: entry.safeToCopy === true };
       const paper = validPaper(JSON.parse(fs.readFileSync(fd, 'utf8')), id);
       // A valid but older primary can be restored over the active paper. Check the
       // independent copy only when the library recorded a later successful save.
@@ -225,6 +231,7 @@ function libraryEntryFromPaper(paper, existing, revision) {
   return {
     id: paper.id,
     paperRevision: revision,
+    safeToCopy: safeStoredPaper(paper) === paper,
     documentName,
     libraryTitle: existing ? existing.libraryTitle : typeof paper.libraryTitle === 'string' ? trimLibraryText(paper.libraryTitle) : '',
     tags: existing ? existing.tags : normalizeLibraryTags(paper.tags),
@@ -249,6 +256,35 @@ function createStore(root) {
   let libraryPersistenceWarning = '';
   const paperPath = id => path.join(papersDir, `${safeId(id)}.json`);
   const pdfPath = id => path.join(pdfDir, `${safeId(id)}.pdf`);
+  // Migrate on first access, not during a library scan. Rewrite each version
+  // atomically in place, without rotating a private URL into another backup
+  // or changing the user's recorded reading and editing times.
+  const checked = new Set();
+  function migratePrivateFields(file, sanitize, writing) {
+    if (checked.has(file)) return;
+    try {
+      const previous = readPrimaryForSave(file);
+      if (previous) {
+        const clean = sanitize(previous.value);
+        if (clean !== previous.value) replaceText(file, JSON.stringify(clean, null, 2));
+      }
+      checked.add(file);
+    } catch (error) {
+      // A read-only workspace is still usable with a sanitized in-memory copy.
+      if (writing) throw error;
+    }
+  }
+  function migrateSettings(writing) {
+    const file = path.join(root, 'settings.json');
+    migratePrivateFields(file, safeStoredSettings, writing);
+    migratePrivateFields(file + '.backup', safeStoredSettings, writing);
+  }
+  function migratePaper(id, writing) {
+    const file = paperPath(id);
+    migratePrivateFields(file, safeStoredPaper, writing);
+    migratePrivateFields(file + '.backup', safeStoredPaper, writing);
+    if (!checked.has(recentBody) && readRecent().id === id) migratePrivateFields(recentBody, safeStoredPaper, writing);
+  }
   const writeIndex = index => writeJson(libraryIndexFile, index, { validBackup: normalizeLibraryIndex });
   const reconcileLibraryIndex = ({ tolerateWriteFailure = false, recent = readRecent() } = {}) => {
     const index = readLibraryIndex(libraryIndexFile);
@@ -300,14 +336,16 @@ function createStore(root) {
     root,
     pdfPath,
     settings() {
+      migrateSettings(false);
       const saved = readJson(path.join(root, 'settings.json'), {}, validSettings, value => isRecord(value)
         ? Object.fromEntries(Object.entries(value).filter(([key, item]) => validSetting(key, item))) : undefined);
-      const { apiKey, openAIAPIKey, openAIConsent, isOpenAIOptInConfirmed, ...safe } = saved && typeof saved === 'object' ? saved : {};
+      const safe = safeStoredSettings(isRecord(saved) ? saved : {});
       return { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) };
     },
     saveSettings(settings) {
-      const { apiKey, openAIAPIKey, openAIConsent, isOpenAIOptInConfirmed, ...safe } = settings && typeof settings === 'object' ? settings : {};
-      writeJson(path.join(root, 'settings.json'), { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) }, { validBackup: validSettings });
+      migrateSettings(true);
+      const safe = safeStoredSettings(isRecord(settings) ? settings : {});
+      writeJson(path.join(root, 'settings.json'), { ...defaults, ...safe, ...normalizeReadingAppearance(safe), aiProvider: safe.aiProvider === 'openai' ? 'openai' : 'ollama', translationStyleGuide: savedStyleGuide(safe.translationStyleGuide) }, { validBackup: validSettings, sanitizeBackup: safeStoredSettings });
     },
     lastUpdateCheckAt() { return Number(readJson(path.join(root, 'updates.json'), {}).lastCheckAt || 0); },
     saveUpdateCheckAt(value) { this.saveUpdateCheckState({ lastCheckAt: value }); },
@@ -330,7 +368,10 @@ function createStore(root) {
     paper(id) {
       const safe = safeId(id);
       const entry = readLibraryIndex(libraryIndexFile).entries[safe];
-      const paper = readPaperRecord(paperPath(safe), safe, { entry, recentFile: readRecent().id === safe && recentBody })?.paper;
+      const record = readPaperRecord(paperPath(safe), safe, { entry, recentFile: readRecent().id === safe && recentBody });
+      const paper = safeStoredPaper(record?.paper);
+      if (record?.revision && paper === record.paper) checked.add(paperPath(safe));
+      migratePaper(safe, false);
       if (!paper) return null;
       return entry ? { ...paper, libraryTitle: entry.libraryTitle, tags: [...entry.tags] } : paper;
     },
@@ -344,9 +385,11 @@ function createStore(root) {
       const previous = readRecent();
       const record = availableRecord(id, previous);
       if (!record) throw new Error('Paper could not be loaded.');
+      // Keep the index-only path for an unchanged, already verified primary.
+      if (!record.safeToCopy) migratePaper(id, true);
       if (previous.id !== id || !fs.existsSync(recentBody)) {
         // A fallback record may come from the backup. Never copy its damaged primary.
-        if (record.paper) replaceText(recentBody, JSON.stringify(record.paper, null, 2));
+        if (record.paper) replaceText(recentBody, JSON.stringify(safeStoredPaper(record.paper), null, 2));
         else {
           const temporary = `${recentBody}.${process.pid}.tmp`;
           try {
@@ -365,6 +408,8 @@ function createStore(root) {
     savePaper(paper, onPaperWritten) {
       const id = safeId(paper?.id);
       if (!validPaper(paper, id)) throw new Error('Invalid paper workspace.');
+      migratePaper(id, true);
+      paper = safeStoredPaper(paper);
       const body = savePaperBody(paperPath(id), paper);
       onPaperWritten?.();
       if (readRecent().id === id && (body.changed || !fs.existsSync(recentBody) || fs.readFileSync(recentBody, 'utf8') !== body.text)) {

@@ -192,8 +192,8 @@ test('shared MinerU exports identify failed paragraphs without relabeling pendin
   assert.deepEqual(paper, before);
   const legacy = { ...paper, connectedShared: false, connectedTranslation: 'Older independent draft.' };
   assert.equal(markdownDocuments(legacy, 'French', 'full')[0].content, legacy.connectedTranslation);
-  assert.equal(byKind(markdownDocuments(legacy, 'French')).full, docs.translated,
-    'Legacy bundle behavior remains unchanged and does not claim current failure metadata belongs to its old draft.');
+  assert.equal(byKind(markdownDocuments(legacy, 'French')).full, legacy.connectedTranslation,
+    'The bundle must retain the old independent text without inheriting current Reader failures.');
   const mismatched = { ...paper, connectedTranslation: 'Another successful saved draft.' };
   assert.equal(markdownDocuments(mismatched, 'French', 'full')[0].content, mismatched.connectedTranslation);
 });
@@ -339,7 +339,7 @@ test('old unknown, explicit unknown and mixed outputs retain text with generic l
   }
 });
 
-test('structured and facsimile file languages follow only adopted output while direct legacy full stays independent', async () => {
+test('structured and facsimile file languages follow adopted output and legacy full stays independent in a bundle', async () => {
   const [{ markdownDocuments }] = await modules;
   const blocks = [translatedBlock(1, 'French', { sourceMarkdown: 'Ready **source**.', translationMarkdown: 'Texte **français**.' }),
     translatedBlock(2, 'German', { sourceMarkdown: 'Failed source.', status: 'failed', error: 'Retry needed.', translation: 'Alte Übersetzung.' }),
@@ -350,12 +350,13 @@ test('structured and facsimile file languages follow only adopted output while d
   const bundle = descriptors(markdownDocuments(structured, 'Russian'));
   assert.equal(bundle.translated.filename, 'paper_translation_fr.md');
   assert.equal(bundle.bilingual.filename, 'paper_bilingual_en_fr.md');
-  assert.equal(bundle.full.filename, 'paper_full_translation_fr.md');
-  assert.equal(bundle.full.content, bundle.translated.content);
-  assert.doesNotMatch(bundle.full.content, /Alte Übersetzung|Vecchia traduzione/);
   const direct = markdownDocuments(structured, 'Russian', 'full')[0];
   assert.equal(direct.filename, 'paper_full_translation_it.md');
   assert.equal(direct.content, base.connectedTranslation);
+  assert.deepEqual(bundle.full, direct);
+  const { connectedShared, ...unmarked } = structured;
+  assert.deepEqual(descriptors(markdownDocuments(unmarked)).full, direct);
+  assert.doesNotMatch(bundle.full.content, /Alte Übersetzung|Texte|Retry needed/);
   assert.match(bundle.analysis.content, /Connected Full Translation \(Italian\)/);
   const facsimile = descriptors(markdownDocuments({ ...base, sourceMode: 'pdf' }, 'Russian'));
   assert.equal(facsimile.translated.filename, 'paper_translation_fr.md');

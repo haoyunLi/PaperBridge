@@ -136,7 +136,10 @@ export function markdownDocuments(input, _legacyTargetLanguage, kind) {
   ];
   if (!kind) documents.push(analysis());
   if (paper.connectedTranslation) {
-    const rebuilt = !kind && structured && !paper.connectedStale && !paper.connectedReplacement && paper.connectedBatchVersion !== structuredBatchVersion;
+    // Earlier independent drafts do not have a batch version. Only an
+    // explicitly shared Reader draft can inherit today's text and language.
+    const rebuilt = !kind && structured && paper.connectedShared === true && !paper.connectedStale
+      && !paper.connectedReplacement && paper.connectedBatchVersion !== structuredBatchVersion;
     const content = rebuilt ? translated : paper.connectedTranslation;
     const language = rebuilt ? readerLanguage : normalizeOutputLanguage(paper.connectedLanguage);
     documents.push(descriptor('full', 'Full Translation', connectedTranslationMarkdown(paper, undefined, content, rebuilt ? language : undefined), language));

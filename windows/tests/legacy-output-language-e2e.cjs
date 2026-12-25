@@ -164,8 +164,8 @@ async function run() {
     assert.deepEqual(fs.readdirSync(directory).sort(), ['paper_analysis_notes.md', 'paper_bilingual.md', 'paper_full_translation.md', 'paper_original.md', 'paper_translation.md'].sort());
     assert.equal(fs.readFileSync(path.join(directory, 'paper_original.md'), 'utf8'), source);
     assert.equal(fs.readFileSync(path.join(directory, 'paper_translation.md'), 'utf8'), translation);
-    assert.equal(fs.readFileSync(path.join(directory, 'paper_full_translation.md'), 'utf8'), translation,
-      'The structured bundle rebuilds Full Translation from the Reader artifact; direct full export retains the independent draft');
+    assert.equal(fs.readFileSync(path.join(directory, 'paper_full_translation.md'), 'utf8'), connected,
+      'The structured bundle includes the same independent draft as direct full export');
     const bilingual = fs.readFileSync(path.join(directory, 'paper_bilingual.md'), 'utf8');
     assert.ok(bilingual.includes(source) && bilingual.includes(translation));
     assert.match(bilingual, /> \*\*Translation\*\*\n>\n> 旧中文段落译文必须保留。/);

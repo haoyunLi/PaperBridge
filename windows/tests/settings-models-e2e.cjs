@@ -328,7 +328,16 @@ async function run() {
       ipcMain.removeHandler('ollama:models');
       ipcMain.handle('ollama:models', () => ['translategemma:4b']);
     });
-    await page.getByLabel('Ollama URL').fill('http://localhost:11434');
+    await url.fill('http://invalid:fixture-value@localhost:11434/?token=fixture-query');
+    await page.getByText(/Invalid addresses are not saved/).waitFor();
+    assert.equal(await url.getAttribute('aria-invalid'), 'true');
+    await waitFor(() => saved().ollamaBaseURL === '', 'blocked endpoint remains disabled on disk');
+    for (const file of ['settings.json', 'settings.json.backup', 'last-workspace.json']) {
+      assert.doesNotMatch(fs.readFileSync(path.join(workspace, file), 'utf8'), /fixture-value|fixture-query/);
+    }
+    await page.getByRole('button', { name: 'Use default Ollama address', exact: true }).click();
+    assert.equal(await url.inputValue(), 'http://localhost:11434');
+    assert.equal(await url.getAttribute('aria-invalid'), 'false');
     await page.getByRole('button', { name: 'Refresh models', exact: true }).click();
     await page.getByLabel('Translation model').locator('option').filter({ hasText: 'translategemma:4b' }).waitFor({ state: 'attached' });
     await clickTab('Local AI');

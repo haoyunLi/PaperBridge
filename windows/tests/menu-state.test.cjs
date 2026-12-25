@@ -62,6 +62,13 @@ test('applying a new snapshot updates existing native menu items without modifyi
   assert.doesNotThrow(() => applyMenuState(null, {}));
 });
 
+test('Settings leaves only the manual update command available when no check is running', () => {
+  const settings = { ...readyPaper, settingsOpen: true };
+  const enabled = state => Object.entries(menuCommandState(state)).filter(([, value]) => value).map(([command]) => command);
+  assert.deepEqual(enabled(settings), ['checkUpdates']);
+  assert.deepEqual(enabled({ ...settings, checkingUpdates: true }), []);
+});
+
 test('Mac 1.11 paste, inspector toggle and selection note track the active paper and pending import', () => {
   const item = {};
   const menu = { getMenuItemById: id => id === 'command:inspector' ? item : null };
@@ -73,5 +80,10 @@ test('Mac 1.11 paste, inspector toggle and selection note track the active paper
   assert.equal(shown.editSelectionNote, true);
   assert.deepEqual(item, { enabled: true, label: 'Hide Research Inspector' });
   const pending = applyMenuState(menu, { ...readyPaper, busy: true, importPending: true });
-  assert.deepEqual([pending.pasteText, pending.editSelectionNote, pending.highlightSelection, pending.inspector], [false, false, false, false]);
+  for (const command of ['pasteText', 'summary', 'find', 'readingBack', 'readingForward', 'editSelectionNote', 'highlightSelection',
+    'undo', 'undoAnnotation', 'undoParagraph', 'inspector', 'translateSelection', 'explainSelection']) {
+    assert.equal(pending[command], false, command + ' cannot act on the previous paper during import');
+  }
+  assert.equal(pending.settings, true);
+  assert.equal(pending.checkUpdates, true);
 });

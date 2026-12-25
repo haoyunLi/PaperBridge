@@ -1,6 +1,6 @@
 const MENU_STATE_KEYS = Object.freeze([
   'ready', 'hasPaper', 'busy', 'hasSelection', 'canUndo', 'canUndoAnnotation', 'canUndoParagraph', 'canGoBack', 'canGoForward', 'canPrimaryTask',
-  'canSummarize', 'canFullTranslation', 'canLookupSelection', 'canExport', 'checkingUpdates', 'canUseReadingLayout', 'inspectorVisible', 'importPending'
+  'canSummarize', 'canFullTranslation', 'canLookupSelection', 'canExport', 'checkingUpdates', 'canUseReadingLayout', 'inspectorVisible', 'importPending', 'settingsOpen'
 ]);
 
 function normalizeMenuState(value) {
@@ -14,14 +14,15 @@ function normalizeMenuState(value) {
 
 function menuCommandState(value) {
   const state = normalizeMenuState(value);
-  const paper = state.ready && state.hasPaper;
+  const workspace = state.ready && !state.settingsOpen;
+  const paper = workspace && state.hasPaper && !state.importPending;
   const idlePaper = paper && !state.busy;
   return {
-    openPdf: state.ready && !state.busy,
-    pasteText: state.ready && !state.busy,
+    openPdf: workspace && !state.busy,
+    pasteText: workspace && !state.busy,
     export: idlePaper && state.canExport,
-    library: state.ready,
-    glossary: state.ready,
+    library: workspace,
+    glossary: workspace,
     summary: paper,
     find: paper,
     readingBack: paper && state.canGoBack,
@@ -39,9 +40,9 @@ function menuCommandState(value) {
     focusReading: paper && state.canUseReadingLayout,
     toggleSidebar: paper && state.canUseReadingLayout,
     inspector: paper && !state.importPending,
-    settings: state.ready,
-    setup: state.ready,
-    onboarding: state.ready,
+    settings: workspace,
+    setup: workspace,
+    onboarding: workspace,
     checkUpdates: state.ready && !state.checkingUpdates
   };
 }

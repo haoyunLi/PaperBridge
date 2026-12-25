@@ -1,6 +1,18 @@
 export const isPdfScope = scope => scope === 'pdf' || scope === 'paperPdf';
 export const pdfAnnotationScope = item => item?.scope === 'paperPdf' ? 'paperPdf' : 'pdf';
 
+// The PDF text layer stores raw offsets for annotations. Lookup sees a second,
+// visible coordinate system with clipped spans removed and line breaks as spaces.
+export function pdfLookupContext(visiblePage, visiblePrefix, quote) {
+  // All three fragments are whitespace-normalized and trimmed. A space at
+  // their boundary belongs to the page, but neither of the trimmed fragments.
+  const at = visiblePrefix.length + (visiblePage[visiblePrefix.length] === ' ' ? 1 : 0);
+  if (!visiblePage.startsWith(visiblePrefix) || !visiblePage.startsWith(quote, at)) {
+    return { context: quote, contextOffset: 0 };
+  }
+  return { context: visiblePage, contextOffset: at };
+}
+
 export function pdfAnchors(item) {
   if (item?.anchors != null) return Array.isArray(item.anchors) && item.anchors.every(anchor => anchor && typeof anchor === 'object') ? item.anchors : [];
   return item ? [{ page: item.page, offset: item.offset, text: item.text, pageText: item.pageText }] : [];

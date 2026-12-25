@@ -27,6 +27,7 @@ async function run() {
   const excerpts = [];
   let heldResponse;
   let initialRun = true;
+  let replacement = '';
   let omitRetryMarker = true;
   const ollama = http.createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -38,6 +39,14 @@ async function run() {
     const prompt = JSON.parse(body).prompt;
     const excerpt = prompt.split('Paper excerpt:\n').at(-1);
     excerpts.push(excerpt);
+    if (replacement && excerpt.startsWith('Opening method.')) {
+      return response.end(JSON.stringify({ response: 'An incomplete replacement.', done: true }));
+    }
+    if (replacement && excerpt.startsWith('Separate middle batch.')) {
+      if (replacement === 'cancel') { heldResponse = response; return; }
+      response.statusCode = 503;
+      return response.end('{}');
+    }
     if (excerpt.includes('Repeat-limit sample')) {
       if (excerpt.length > 1000) {
         response.statusCode = 500;
@@ -121,6 +130,13 @@ async function run() {
     await page.getByRole('button', { name: 'Resume unfinished batches', exact: true }).waitFor();
     const partial = page.locator('[data-view-scope="fullTranslation"]');
     await partial.getByText('第一批译文。', { exact: true }).waitFor();
+    const notes = partial.locator('.translation-batch-note[data-selection-ignore]');
+    assert.deepEqual(await notes.allTextContents(), [
+      'Batch 2 · translation failed. Original text follows.', 'Batch 3 · pending. Original text follows.'
+    ]);
+    assert.match(await notes.first().evaluate(node => node.nextElementSibling.innerText), /Separate middle batch/);
+    assert.match(await notes.last().evaluate(node => node.nextElementSibling.innerText), /Final unprocessed batch/);
+    assert.doesNotMatch(readPaper().connectedTranslation, /Original text follows/);
     assert.match(await partial.innerText(), /Separate middle batch/);
     assert.match(await partial.innerText(), /Final unprocessed batch/);
     assert.doesNotMatch(await partial.innerText(), /Discard this late answer/);
@@ -159,6 +175,7 @@ async function run() {
       await completed.getByText(text, { exact: true }).waitFor();
     }
     assert.equal(excerpts.length, 5, 'Only failed and interrupted batches should run again');
+    assert.equal(await page.locator('.translation-batch-note').count(), 0);
     assert.equal(excerpts[0], paragraphs.slice(0, 2).join('\n\n'));
     assert.equal(excerpts[1], paragraphs[2]);
     assert.equal(excerpts[3], excerpts[1]);
@@ -224,6 +241,9 @@ async function run() {
     await app.close(); app = null;
     const conflicting = readPaper();
     conflicting.connectedLanguage = french;
+    const anchor = { scope: 'fullTranslation', kind: 'translation', text: '第一批译文。', offset: 0 };
+    conflicting.viewNotes = [{ ...anchor, id: 'original-note', body: 'Retain my review.' }];
+    conflicting.viewHighlights = [{ ...anchor, id: 'original-highlight', color: 'teal' }];
     delete conflicting.connectedLanguageConflict;
     const failedBatch = conflicting.connectedBlocks.filter(batch => batch.kind === 'translation').at(-1);
     failedBatch.status = 'failed';
@@ -279,6 +299,41 @@ async function run() {
     assert.equal(readPaper().connectedLanguageConflict, false);
     for (const batch of readPaper().connectedBlocks.filter(batch => batch.kind === 'translation')) assert.deepEqual(batch.translationLanguage, chinese);
     assert.equal(await exportFullTranslation('full-translation-conflict-cleared.md'), readPaper().connectedTranslation);
+    const originalDraft = readPaper();
+    const verifyOriginal = () => {
+      const saved = readPaper();
+      for (const key of ['connectedTranslation', 'connectedBlocks', 'connectedLanguage', 'connectedBatchVersion',
+        'connectedLanguageConflict', 'viewNotes', 'viewHighlights']) assert.deepEqual(saved[key], originalDraft[key], key);
+      assert.equal(saved.viewNotes[0].body, 'Retain my review.');
+      assert.equal(saved.viewHighlights[0].text, anchor.text);
+    };
+    for (const outcome of ['fail', 'cancel']) {
+      replacement = outcome;
+      heldResponse = undefined;
+      const before = excerpts.length;
+      await page.getByRole('button', { name: 'Regenerate', exact: true }).click();
+      if (outcome === 'cancel') {
+        await page.getByText('Translating full paper · batch 2 of 3', { exact: true }).waitFor();
+        for (let attempt = 0; attempt < 100 && !heldResponse; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+        assert.ok(heldResponse);
+        verifyOriginal();
+        await page.getByRole('button', { name: 'Stop', exact: true }).click();
+        heldResponse.end(JSON.stringify({ response: 'Late replacement.', done: true }));
+      } else await page.getByText(/Your previous full translation was kept\. Choose Regenerate/).first().waitFor();
+      await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(excerpts.length - before, 2, 'Do not submit the remaining batches after a failed or cancelled replacement');
+      verifyOriginal();
+      assert.equal(await exportFullTranslation('kept-after-' + outcome + '.md'), originalDraft.connectedTranslation);
+      await app.close(); app = null;
+      app = await launch();
+      page = await app.firstWindow();
+      await page.getByRole('button', { name: 'Regenerate', exact: true }).waitFor();
+      verifyOriginal();
+      const preview = await page.locator('[data-view-scope="fullTranslation"]').innerText();
+      assert.ok(preview.includes(anchor.text));
+      assert.doesNotMatch(preview, /incomplete replacement|Late replacement/);
+    }
+    replacement = '';
     await openWorkspaceView(page, 'Reader');
     const reference = page.locator('#block-4');
     await reference.getByText(citations[0], { exact: true }).waitFor();

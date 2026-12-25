@@ -200,7 +200,8 @@ async function run() {
     await quickSelection.getByRole('button', { name: 'Translate', exact: true }).click();
     try {
       await quickSelection.getByRole('button', { name: 'Cancel', exact: true }).waitFor();
-      assert.ok(await quickSelection.getByRole('button', { name: 'Cobalt highlight', exact: true }).isDisabled());
+      assert.ok(await quickSelection.getByRole('button', { name: 'Cobalt highlight', exact: true }).isEnabled(),
+        'Local highlighting remains available while a translation is pending');
     } finally { finishLookup(); }
     await quickSelection.locator('.selection-lookup-message').getByText('Selection translated.', { exact: true }).waitFor();
     await quickSelection.getByText('精确选区译文', { exact: true }).waitFor();

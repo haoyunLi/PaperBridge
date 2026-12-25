@@ -1,4 +1,5 @@
 import { savedStyleGuide } from '../electron/translation-style.mjs';
+import { savedOllamaEndpoint } from '../electron/ollama-endpoint.mjs';
 
 // Keep the settings and hardware probes together so SetupManager can share a runtime check.
 export const PARSER_CHECK_DELAY = 450;
@@ -28,6 +29,7 @@ export const TASK_SETTING_KEYS = Object.freeze([
 function isValidTaskSetting(key, value) {
   if (key === 'aiProvider') return ['ollama', 'openai'].includes(value);
   if (key === 'translationStyleGuide') return typeof value === 'string';
+  if (key === 'ollamaBaseURL') return typeof value === 'string';
   if (key.startsWith('openAI')) return typeof value === 'string';
   if (key === 'maxParagraphChars') return Number.isSafeInteger(value) && value > 0;
   if (key === 'pdfExtractionMode') return ['mineruPreferred', 'mineruOnly', 'pdfOnly'].includes(value);
@@ -41,7 +43,8 @@ export function snapshotPaperSettings(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return snapshot;
   for (const key of TASK_SETTING_KEYS) {
     if (!Object.hasOwn(settings, key) || !isValidTaskSetting(key, settings[key])) continue;
-    snapshot[key] = key === 'translationStyleGuide' ? savedStyleGuide(settings[key]) : settings[key];
+    snapshot[key] = key === 'translationStyleGuide' ? savedStyleGuide(settings[key])
+      : key === 'ollamaBaseURL' ? savedOllamaEndpoint(settings[key]) : settings[key];
   }
   return snapshot;
 }

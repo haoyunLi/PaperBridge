@@ -32,7 +32,7 @@ export default function SidebarSource({ text, onText, expanded, onExpanded, focu
         <button disabled={busy} onClick={() => { onText(''); input.current?.focus(); }}>Clear Text</button>
         <button autoFocus onClick={() => { setClearing(false); input.current?.focus(); }}>Cancel</button>
       </div> : <div className="sidebar-paste-actions">
-        <button disabled={busy || !text.trim()} title="Open pasted text (Ctrl+Enter)" onClick={() => onLoad(text)}>Load Text</button>
+        <button disabled={busy || !text.trim()} aria-keyshortcuts="Control+Enter" title="Open pasted text (Ctrl+Enter)" onClick={() => onLoad(text)}>Load Text</button>
         <button disabled={busy || !text.length} onClick={() => setClearing(true)}>Clear</button>
         <button title="Keep this draft until you quit (Esc)" onClick={() => onExpanded(false)}>Cancel</button>
       </div>}
